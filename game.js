@@ -5,6 +5,8 @@ let gameStatus = null;     // my_status 결과
 let statusAt = 0;
 let statusBusy = false;
 let statusFast = false;    // 도전 대기 중이거나 배틀 중이면 5초마다 확인
+let quickState = null;     // 빠른 배틀 대기 상태 {on, since, waiting, busy}
+const quickWanted = () => localStorage.getItem("quickOn") === "1";
 const MAX_MONSTERS = 50;
 const ago = iso => {
   const s = Math.max(0, (now() - Date.parse(iso)) / 1000);
@@ -46,6 +48,7 @@ const GUIDE = [
   ["🎫", "파이트권", "처음 <b>10장</b> + 매일 공부 30분마다 <b>10장</b>, 집중깨기 100회마다 <b>1장</b>. 받은 파이트권은 계속 남아요."],
   ["📖", "도감", "타입(학과) 고르기 → 공격·방어·기술·폭주에 1000포인트 나누기 → 이름 짓기. 최대 50마리까지 만들 수 있어요."],
   ["⚔️", "배틀", "<b>배틀 · 랭킹</b>에서 상대에게 도전 → 상대가 10분 안에 수락하면 서로 3마리씩 골라 자동 배틀! 둘 다 파이트권 1장을 써요. 도감에 3마리 이상 있어야 해요."],
+  ["⚡", "빠른 배틀", "<b>배틀 · 랭킹</b>에서 빠른 배틀을 켜면, 켜 둔 사람끼리 레이팅이 비슷한 순서로 자동 매칭돼 바로 배틀이 시작돼요."],
   ["🔥", "상성", "타입 기술은 상성에 따라 2배·0.5배·0배. 도감의 <b>상성표</b>에서 확인하세요."],
   ["🏆", "랭킹 · 친구", "모든 사용자의 전적이 랭킹에 나와요. 랭킹에서 바로 친구 신청, <b>👥 친구</b>에서 친구 코드로도 추가할 수 있어요."],
   ["📋", "게시판", "건의사항을 남겨 주세요. 신고가 5개 쌓인 글·댓글은 자동으로 삭제돼요."],
@@ -74,9 +77,10 @@ async function refreshStatus() {
   statusBusy = true; statusAt = Date.now();
   try {
     api.advanceOverdue().catch(() => {});      // 고를 시간이 지난 내 배틀은 자동 진행
+    if (quickWanted()) await quickCheck(await api.quickPoll());
     const st = await api.status();
     gameStatus = st;
-    statusFast = st.outgoing.length > 0 || (st.live || []).length > 0;
+    statusFast = st.outgoing.length > 0 || (st.live || []).length > 0 || quickWanted();
     // 진행 중인 배틀 알림 (보고 있지 않을 때)
     const viewing = document.getElementById("btCv")?.dataset.bid;
     const seenLive = new Set(JSON.parse(sessionStorage.getItem("seenLive") || "[]"));
@@ -117,6 +121,65 @@ async function refreshStatus() {
     render();
   } catch { /* 다음에 다시 */ }
   statusBusy = false;
+}
+
+// ---------- 빠른 배틀 (켠 사람끼리 자동 매칭) ----------
+function quickCheck(r) {
+  quickState = r;
+  if (r.on) { renderQuickBox(); return; }
+  localStorage.removeItem("quickOn");
+  if (r.battle) {
+    const seenLive = new Set(JSON.parse(sessionStorage.getItem("seenLive") || "[]"));
+    seenLive.add(String(r.battle));
+    sessionStorage.setItem("seenLive", JSON.stringify([...seenLive]));
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    toast(`⚡ 빠른 배틀 상대를 찾았어요! vs ${r.vs || "상대"}`, 3500);
+    playBattle(r.battle, r.vs || "상대");
+  } else if (r.reason === "tickets") {
+    toast("파이트권이 없어서 빠른 배틀을 껐어요", 3500);
+  }
+  if (document.getElementById("qBox")) renderQuickBox();
+}
+
+function startQuick() {
+  if (gameStatus && gameStatus.tickets < 1) { toast("파이트권이 없어요. 공부하거나 집중깨기로 모아 보세요"); return; }
+  pickTeam("⚡ 빠른 배틀에 낼 3마리 고르기", async team => {
+    try {
+      const r = await api.quickJoin(team);
+      localStorage.setItem("quickOn", "1");
+      statusFast = true;
+      if (r.on) { toast("⚡ 빠른 배틀을 켰어요. 켠 사람이 있으면 바로 잡혀요", 3500); openArena(); }
+      quickCheck(r);
+      render();
+    } catch (err) { toast(errText(err)); }
+  });
+}
+
+async function stopQuick() {
+  try { await api.quickLeave(); } catch (err) { toast(errText(err)); return; }
+  localStorage.removeItem("quickOn");
+  quickState = null;
+  toast("빠른 배틀을 껐어요");
+  renderQuickBox(); render();
+}
+
+function renderQuickBox() {
+  const box = document.getElementById("qBox");
+  if (!box) return;
+  const q = quickState || {};
+  if (quickWanted()) {
+    const sec = q.since ? Math.max(0, Math.floor((now() - Date.parse(q.since)) / 1000)) : 0;
+    box.className = "quick on";
+    box.innerHTML = `<div><b>⚡ 빠른 배틀 상대 찾는 중…</b> <span class="sub small">${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}</span>
+        <div class="sub small">${q.busy ? "진행 중인 배틀이 끝나면 이어서 찾아요" : q.waiting ? `지금 ${q.waiting}명이 기다리는 중` : "빠른 배틀을 켠 다른 사람을 기다리는 중이에요. 앱을 켜 두세요"}</div></div>
+      <button class="btn gray sm" id="qStop">끄기</button>`;
+    $("qStop").onclick = stopQuick;
+  } else {
+    box.className = "quick";
+    box.innerHTML = `<div><b>⚡ 빠른 배틀</b><div class="sub small">켠 사람끼리 레이팅이 비슷한 순서로 자동 매칭! 수락 없이 바로 시작해요 (파이트권 1장)</div></div>
+      <button class="btn crimson sm" id="qGo">켜기</button>`;
+    $("qGo").onclick = startQuick;
+  }
 }
 
 function showChallengePopup(c) {
@@ -389,11 +452,13 @@ async function openArena() {
   body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
     <div class="arena-top">🎫 파이트권 <b>${st.tickets}</b>장 · 📖 도감 <b>${st.monsters}</b>마리
       ${st.monsters < 3 ? `<div class="hint">배틀하려면 도감에 3마리 이상 필요해요</div>` : ""}</div>
+    <div id="qBox"></div>
     <div id="arIn"></div>
     <h3 class="step">🏆 랭킹 <span class="sub small">이름을 누르면 프로필</span></h3>
     <div class="rank" id="arRank"></div>
     <h3 class="step">📜 내 배틀 기록</h3>
     <div id="arMine"></div>`;
+  renderQuickBox();
   // 받은 신청 / 보낸 신청 / 친구 신청
   const inbox = $("arIn");
   for (const c of st.incoming) {
@@ -711,6 +776,7 @@ function demoOpenGame(what) {
   if (what === "types") openCreate();
   if (what === "chart") openChart();
   if (what === "arena") openArena();
+  if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }
   if (what === "battle") playBattle(9, "민지");
   if (what === "live") playBattle(11, "민지");
   if (what === "liveChoose") playBattle(11, "민지").then(() => setTimeout(() => $("btSkip").click(), 300));

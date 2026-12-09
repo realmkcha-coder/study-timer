@@ -107,6 +107,9 @@ function realApi() {
     chooseNext: (id, idx) => rpc("choose_next", { p_id: id, p_idx: idx }),
     advanceBattle: id => rpc("advance_battle", { p_id: id }),
     advanceOverdue: () => rpc("advance_overdue"),
+    quickJoin: team => rpc("quick_join", { p_team: team }),
+    quickPoll: () => rpc("quick_poll"),
+    quickLeave: () => rpc("quick_leave"),
     ranking: () => rpc("ranking"),
     recentBattles: uid => rpc("recent_battles", { p_uid: uid }),
     friendRequest: uid => rpc("send_friend_request", { p_to: uid }),
@@ -233,6 +236,9 @@ function demoGame() {
       while (lst.wait === 1) live.log.push(...battleChoose(lst, 1, battleAutoIdx(lst, myTeam, foe), myTeam, foe));
     },
     async advanceBattle() { return false; }, async advanceOverdue() { return 0; },
+    async quickJoin() { return { on: true, since: new Date().toISOString(), waiting: 0 }; },
+    async quickPoll() { return { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; },
+    async quickLeave() {},
     async ranking() {
       return [
         { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true },
@@ -477,7 +483,8 @@ function render(first = false) {
     const toNext = STUDY_LEVEL_SEC - Math.floor(sec) % STUDY_LEVEL_SEC;
     const brk = 100 - me.today_cnt % 100;
     $("ticketLbl").innerHTML = `🎫 파이트권 <b>${gameStatus.tickets}</b>장
-      <span class="sub small">· 공부 ${Math.ceil(toNext / 60)}분 더 → +10장 · 집중깨기 ${brk}회 더 → +1장</span>`;
+      <span class="sub small">· 공부 ${Math.ceil(toNext / 60)}분 더 → +10장 · 집중깨기 ${brk}회 더 → +1장</span>`
+      + (quickWanted() ? `<div class="qline">⚡ 빠른 배틀 상대 찾는 중… <span class="sub small">앱을 켜 두세요</span></div>` : "");
   }
   for (const f of liveUpdaters) f(t);
 }
