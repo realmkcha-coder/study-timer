@@ -187,6 +187,21 @@ html, body { touch-action: manipulation; }
 .bteams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .tm { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0; font-size: 13px; }
 
+/* 다음 몬스터 고르기 */
+.choose { background: #2b2440; border: 1px solid #6a4fb3; border-radius: 12px; padding: 10px; margin-bottom: 8px; }
+.ch-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: bold; margin-bottom: 8px; }
+.ch-time { margin-left: auto; color: #ffd54f; font-family: Consolas, monospace; }
+.ch-list { display: grid; gap: 6px; }
+.ch-btn { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+  background: #262833; color: #f2f2f2; border: 2px solid #3a3d4d; border-radius: 10px; font: inherit; text-align: left; cursor: pointer; }
+.ch-btn:active { transform: scale(.98); }
+.ch-btn:disabled { opacity: .5; }
+.ch-name { display: flex; flex-direction: column; }
+.ch-mu { display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; color: #9aa0a6; }
+.ch-mu b { font-size: 14px; border-radius: 6px; padding: 1px 8px; margin-bottom: 2px; }
+.ch-mu.good b { background: #2e7d32; color: #fff; } .ch-mu.bad b { background: #8e2b2b; color: #fff; }
+.ch-mu.even b { background: #3a3d4d; color: #ddd; }
+
 /* 레이팅 */
 .rating { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; background: #2f3a5a; color: #90caf9;
   font-size: 12px; font-weight: bold; vertical-align: 1px; font-family: Consolas, monospace; }

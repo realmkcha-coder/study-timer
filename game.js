@@ -4,6 +4,7 @@
 let gameStatus = null;     // my_status 결과
 let statusAt = 0;
 let statusBusy = false;
+let statusFast = false;    // 도전 대기 중이거나 배틀 중이면 5초마다 확인
 const MAX_MONSTERS = 50;
 const ago = iso => {
   const s = Math.max(0, (now() - Date.parse(iso)) / 1000);
@@ -72,8 +73,23 @@ async function refreshStatus() {
   if (statusBusy || !me) return;
   statusBusy = true; statusAt = Date.now();
   try {
+    api.advanceOverdue().catch(() => {});      // 고를 시간이 지난 내 배틀은 자동 진행
     const st = await api.status();
     gameStatus = st;
+    statusFast = st.outgoing.length > 0 || (st.live || []).length > 0;
+    // 진행 중인 배틀 알림 (보고 있지 않을 때)
+    const viewing = document.getElementById("btCv")?.dataset.bid;
+    const seenLive = new Set(JSON.parse(sessionStorage.getItem("seenLive") || "[]"));
+    for (const lv of st.live || []) {
+      if (String(lv.id) === viewing) continue;
+      const key = lv.id + (lv.my_turn ? ":t" : "");
+      if (seenLive.has(key)) continue;
+      seenLive.add(key);
+      sessionStorage.setItem("seenLive", JSON.stringify([...seenLive]));
+      if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+      if (!modalOpen()) { showLivePopup(lv); break; }
+      toast(`⚔️ ${lv.vs}님과 배틀 중! ${lv.my_turn ? "다음 몬스터를 골라야 해요" : ""}`, 4000);
+    }
     const badge = st.incoming.length + st.friend_reqs.length;
     $("arenaBadge").textContent = badge;
     $("arenaBadge").classList.toggle("hidden", !badge);
@@ -88,7 +104,7 @@ async function refreshStatus() {
       else toast(`⚔️ ${fresh[0].from}님이 배틀을 신청했어요!`, 4000);
     }
     // 내가 보낸 도전의 결과
-    // 한 번만 알림 (✕로 닫아도 다시 뜨지 않게, 띄우는 순간 확인 처리)
+    // 내가 건 도전의 결과: 한 번만 알림 (✕로 닫아도 다시 뜨지 않게, 띄우는 순간 확인 처리)
     const seenRes = new Set(JSON.parse(localStorage.getItem("seenResults") || "[]"));
     const newRes = st.results.filter(r => !seenRes.has(r.id));
     for (const r of st.results) api.markSeen(r.id).catch(() => {});
@@ -115,6 +131,16 @@ function showChallengePopup(c) {
     try { await api.respond(c.id, false); toast("거절했어요"); closeModal(); refreshStatus(); }
     catch (err) { toast(errText(err)); }
   };
+}
+
+function showLivePopup(lv) {
+  openModal(`<div class="dlg">
+    <h2>⚔️ 배틀 진행 중!</h2>
+    <p><b>${esc(lv.vs)}</b>님과의 배틀이 시작됐어요.${lv.my_turn ? "<br><b style='color:#ffd54f'>내 몬스터가 쓰러졌어요. 다음 몬스터를 골라 주세요!</b>" : ""}
+    <br><span class="sub small">시간 안에 안 고르면 상성이 가장 좋은 몬스터가 자동으로 나가요.</span></p>
+    <button class="btn crimson" id="lvGo">배틀 보러 가기</button>
+    <button class="btn gray" data-close>나중에</button></div>`);
+  $("lvGo").onclick = () => playBattle(lv.id, lv.vs);
 }
 
 function showResultPopup(r) {
@@ -291,7 +317,7 @@ async function pickTeam(title, onPick) {
   }
   const sel = [];
   body.innerHTML = `<h2>${esc(title)}</h2>
-    <p class="sub small">3마리를 순서대로 누르세요. 누른 순서대로 배틀에 나가요.</p>
+    <p class="sub small">3마리를 고르세요. <b>1번으로 고른 몬스터가 먼저 나가요.</b> 쓰러지면 남은 몬스터 중에서 다음 몬스터를 직접 골라요.</p>
     <div class="dex" id="ptList"></div>
     <button class="btn crimson wide" id="ptGo" disabled style="margin-top:12px">이 3마리로 결정</button>`;
   const cards = [];
@@ -469,28 +495,111 @@ async function playBattle(id, oppName) {
   let b;
   try { b = await api.battle(id); } catch (err) { body.innerHTML = `<div class="empty">${esc(errText(err))}</div>`; return; }
   if (!body.isConnected) return;
-  const iAmA = b.a === me.id;
-  const names = iAmA ? [me.nickname, oppName] : [oppName, me.nickname];
   const mySide = b.a === me.id ? 0 : b.b === me.id ? 1 : null;
+  const names = mySide === 0 ? [me.nickname, oppName] : [oppName, me.nickname];
   body.innerHTML = `<h2>⚔️ ${esc(names[0])} vs ${esc(names[1])}</h2>
-    <canvas class="arena" id="btCv"></canvas>
+    <canvas class="arena" id="btCv" data-bid="${id}"></canvas>
     <div class="bmsg" id="btMsg"></div>
-    <div class="row"><button class="btn gray" id="btFast">⏩ 2배속</button><button class="btn gray" id="btSkip">결과 바로 보기</button></div>
+    <div id="btChoose" class="choose hidden"></div>
+    <div class="row"><button class="btn gray" id="btFast">⏩ 2배속</button><button class="btn gray" id="btSkip">${b.status === "done" ? "결과 바로 보기" : "건너뛰기"}</button></div>
     <div id="btTeams" class="bteams hidden"></div>`;
-  const view = new BattleView($("btCv"), $("btMsg"), [b.a_team, b.b_team], names, b.log.map(e => ({ ...e })), b.winner, mySide, () => {
+  const cv = $("btCv");
+  const alive = () => cv.isConnected;
+  let polling = false, chooserFor = -1, countdown = null;
+
+  const showTeams = () => {
+    $("btChoose").classList.add("hidden");
     $("btFast").classList.add("hidden");
     $("btSkip").textContent = "닫기";
     $("btSkip").onclick = () => closeModal();
     const tm = $("btTeams");
     tm.classList.remove("hidden");
-    // 스탯은 내 몬스터만 (상대 스탯은 서버가 보내지 않음)
     const rt = [[b.a_rating, b.a_delta], [b.b_rating, b.b_delta]];
+    // 스탯은 내 몬스터만 (상대 스탯은 서버가 보내지 않음)
     tm.innerHTML = [0, 1].map(s => `<div><div class="sub small">${esc(names[s])}의 팀 ${b.winner === s ? "🏆" : ""}</div>
       ${rt[s][0] != null ? `<div class="small">레이팅 ${rt[s][0]} ${deltaTag(rt[s][1])}</div>` : ""}
       ${(s ? b.b_team : b.a_team).map(m => `<div class="tm">${typeBadge(m.type)} <b>${esc(m.name)}</b>
         ${m.atk != null ? `<span class="sub small">공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}</span>` : `<span class="sub small">스탯 비공개</span>`}</div>`).join("")}</div>`).join("");
-    if (mySide !== null) { if (navigator.vibrate) navigator.vibrate(b.winner === mySide ? [60, 40, 120] : 200); }
+    if (mySide !== null && navigator.vibrate) navigator.vibrate(b.winner === mySide ? [60, 40, 120] : 200);
+    if (mySide === 0) api.markSeen(id).catch(() => {});
+    refreshStatus();
+  };
+
+  // 남은 시간 표시 (서버 시간 기준)
+  const tick = el => {
+    clearInterval(countdown);
+    const upd = () => {
+      if (!alive()) return clearInterval(countdown);
+      const left = Math.max(0, Math.ceil((Date.parse(b.deadline) - now()) / 1000));
+      el.textContent = left > 0 ? `${left}초` : "시간 초과 → 자동 선택";
+    };
+    upd(); countdown = setInterval(upd, 500);
+  };
+
+  // 내가 고를 차례: 남은 몬스터 + 상대 몬스터 대비 유리/불리
+  const showChooser = () => {
+    const box = $("btChoose");
+    const opp = view.mon(1 - mySide);
+    const team = mySide ? b.b_team : b.a_team;
+    box.classList.remove("hidden");
+    view.say(`<b>${esc(view.mon(mySide).name)}</b>이(가) 쓰러졌다! 다음 몬스터를 골라요`);
+    box.innerHTML = `<div class="ch-head">다음 몬스터를 골라요! <span class="sub small">상대: ${typeBadge(opp.type)} ${esc(opp.name)}</span>
+        <b class="ch-time" id="chTime"></b></div>
+      <div class="ch-list">${view.alive(mySide).map(k => {
+        const m = team[k], mu = matchup(m.type, opp.type);
+        return `<button class="ch-btn" data-k="${k}">${typeBadge(m.type, true)}
+          <span class="ch-name"><b>${esc(m.name)}</b><span class="sub small">${esc(MON_TYPES[m.type])}</span></span>
+          <span class="ch-mu ${mu.cls}"><b>${mu.label}</b><span>${mu.text}</span></span></button>`;
+      }).join("")}</div>
+      <p class="sub small">시간 안에 안 고르면 상성이 가장 좋은 몬스터가 자동으로 나가요</p>`;
+    tick($("chTime"));
+    box.onclick = async e => {
+      const bt = e.target.closest(".ch-btn"); if (!bt) return;
+      box.querySelectorAll(".ch-btn").forEach(x => x.disabled = true);
+      try { await api.chooseNext(id, +bt.dataset.k); box.classList.add("hidden"); clearInterval(countdown); await poll(); }
+      catch (err) { toast(errText(err)); box.querySelectorAll(".ch-btn").forEach(x => x.disabled = false); poll(); }
+    };
+  };
+  const showWaiting = () => {
+    const box = $("btChoose");
+    box.classList.remove("hidden");
+    view.say(`상대 몬스터가 쓰러졌다!`);
+    box.innerHTML = `<div class="ch-head">⏳ ${esc(names[1 - (mySide ?? 0)])}님이 다음 몬스터를 고르는 중… <b class="ch-time" id="chTime"></b></div>`;
+    tick($("chTime"));
+  };
+
+  // 서버에서 다음 장면 받아오기 (배틀이 끝날 때까지)
+  async function poll() {
+    if (polling || !alive()) return;
+    polling = true;
+    try {
+      const nb = await api.battle(id);
+      if (nb.log.length > view.log.length) {
+        Object.assign(b, nb);
+        chooserFor = -1;
+        $("btChoose").classList.add("hidden"); clearInterval(countdown);
+        view.append(nb.log.slice(view.log.length).map(e => ({ ...e })), nb.status === "done", nb.winner);
+      } else {
+        Object.assign(b, nb);
+        if (nb.status === "done") view.append([], true, nb.winner);
+        else if (view.idle) {
+          if (nb.wait === mySide) { if (chooserFor !== view.log.length) { chooserFor = view.log.length; showChooser(); } }
+          else if (chooserFor !== view.log.length) { chooserFor = view.log.length; showWaiting(); }
+          if (Date.parse(nb.deadline) < now()) await api.advanceBattle(id).catch(() => {});
+        }
+      }
+    } catch { /* 다음에 다시 */ }
+    polling = false;
+  }
+
+  const view = new BattleView(cv, $("btMsg"), [b.a_team, b.b_team], names, b.log.map(e => ({ ...e })), b.winner, mySide, {
+    final: b.status === "done",
+    onIdle: () => poll(),
+    onEnd: showTeams,
   });
+  if (b.status !== "done") {
+    const iv = setInterval(() => { if (!alive() || view.done) return clearInterval(iv); if (view.idle) poll(); }, 2000);
+  }
   $("btFast").onclick = () => { view.speed = view.speed === 1 ? 2 : view.speed === 2 ? 4 : 1; $("btFast").textContent = `⏩ ${view.speed === 1 ? 2 : view.speed * 2}배속`; toast(`${view.speed}배속`); };
   $("btSkip").onclick = () => view.skip();
 }
@@ -603,6 +712,8 @@ function demoOpenGame(what) {
   if (what === "chart") openChart();
   if (what === "arena") openArena();
   if (what === "battle") playBattle(9, "민지");
+  if (what === "live") playBattle(11, "민지");
+  if (what === "liveChoose") playBattle(11, "민지").then(() => setTimeout(() => $("btSkip").click(), 300));
   if (what === "battleEnd") playBattle(9, "민지").then(() => setTimeout(() => $("btSkip").click(), 400));
   if (what === "pick") pickTeam("민지님에게 도전! 내 3마리 고르기", async () => {});
   if (what === "board") openBoard();

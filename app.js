@@ -104,6 +104,9 @@ function realApi() {
       if (!b) throw new Error("배틀 기록을 찾을 수 없어요");
       return b;
     },
+    chooseNext: (id, idx) => rpc("choose_next", { p_id: id, p_idx: idx }),
+    advanceBattle: id => rpc("advance_battle", { p_id: id }),
+    advanceOverdue: () => rpc("advance_overdue"),
     ranking: () => rpc("ranking"),
     recentBattles: uid => rpc("recent_battles", { p_uid: uid }),
     friendRequest: uid => rpc("send_friend_request", { p_to: uid }),
@@ -196,6 +199,15 @@ function demoGame() {
   const snap = m => ({ name: m.name, type: m.type, atk: m.atk, def: m.def, tec: m.tec, rage: m.rage });
   const res = simulateBattle(mons.slice(0, 3).map(snap), foe, 12345);
   const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe.map(m => ({ name: m.name, type: m.type })), winner: res.w, log: res.log, a_rating: 1562, a_delta: res.w === 0 ? 14 : -9, b_rating: 1684, b_delta: res.w === 0 ? -14 : 9 } };
+  // 진행 중 배틀 (내가 다음 몬스터를 고를 차례가 되는 시드)
+  const myTeam = [mons[0], mons[3], mons[4]].map(snap);
+  let seed = 1, lst;
+  for (; ; seed++) { lst = battleNew(myTeam, foe, seed); battleStep(lst, myTeam, foe); if (lst.wait === 0) break; }
+  lst = battleNew(myTeam, foe, seed);
+  const live = { id: 11, a: "me", b: "f1", status: "live", a_team: myTeam, b_team: foe.map(m => ({ name: m.name, type: m.type })), log: battleStep(lst, myTeam, foe) };
+  const liveView = () => ({ ...live, log: [...live.log], wait: lst.wait, winner: lst.w, status: lst.w === null ? "live" : "done",
+    deadline: new Date(Date.now() + 20e3).toISOString(), now: new Date().toISOString() });
+  battles[11] = live;
   const posts = [
     { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
     { id: 2, title: "다크모드 말고 라이트모드도 있으면 좋겠어요", body: "밤에는 좋은데 낮에 잘 안 보여요", nickname: "준호", created_at: new Date(Date.now() - 86400e3).toISOString(), comment_cnt: 0, mine: false },
@@ -208,14 +220,19 @@ function demoGame() {
       return { tickets: 23, monsters: mons.length,
         rating: 1562, incoming: [{ id: 7, from: "민지", from_rating: 1684, from_id: "f1", at: new Date().toISOString() }],
         outgoing: [{ id: 8, to: "준호", to_id: "f2", at: new Date().toISOString() }],
-        results: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
+        results: [], live: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
     },
     async monsters() { return mons; },
     async createMonster(m) { mons.push({ ...m, id: mons.length + 10 }); return mons.length + 10; },
     async deleteMonster(id) { const i = mons.findIndex(m => m.id === id); if (i >= 0) mons.splice(i, 1); },
     async challenge() { return 10; }, async respond() { return 9; },
     async cancelChallenge() {}, async markSeen() {},
-    async battle(id) { return battles[9]; },
+    async battle(id) { return id === 11 ? liveView() : battles[9]; },
+    async chooseNext(id, idx) {
+      live.log.push(...battleChoose(lst, 0, idx, myTeam, foe));
+      while (lst.wait === 1) live.log.push(...battleChoose(lst, 1, battleAutoIdx(lst, myTeam, foe), myTeam, foe));
+    },
+    async advanceBattle() { return false; }, async advanceOverdue() { return 0; },
     async ranking() {
       return [
         { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true },
@@ -473,7 +490,7 @@ function tick() {
     if (last && Date.now() - last > 60e3) checkLongGap(last);
     localStorage.setItem("lastSeen", Date.now());
     if (studyDay(t) !== summaryDay || Date.now() - summaryAt > REFRESH_MS) softRefresh();
-    if (Date.now() - statusAt > STATUS_MS) refreshStatus();
+    if (Date.now() - statusAt > (statusFast ? 5e3 : STATUS_MS)) refreshStatus();
     render();
   }
 }

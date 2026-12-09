@@ -253,8 +253,11 @@ const MOVE_NAME = { n: "몸통박치기", s: "타입 기술", b: "🔥 폭주기
 
 class BattleView {
   // teams: [팀A, 팀B] (각 3마리 {name,type,...}), names: [닉A, 닉B], mySide: 0/1/null
-  constructor(canvas, msgEl, teams, names, log, winner, mySide, onEnd) {
-    Object.assign(this, { canvas, msgEl, teams, names, log, winner, mySide, onEnd });
+  // opts: { final: 기록이 끝까지 있으면 true, onIdle: 기록을 다 보여줬는데 배틀이 안 끝났을 때, onEnd }
+  constructor(canvas, msgEl, teams, names, log, winner, mySide, opts = {}) {
+    Object.assign(this, { canvas, msgEl, teams, names, log, winner, mySide });
+    this.final = !!opts.final;
+    this.onIdle = opts.onIdle; this.onEnd = opts.onEnd;
     this.ctx = canvas.getContext("2d");
     this.W = 360; this.H = 250;
     this.cur = [0, 0];
@@ -262,39 +265,55 @@ class BattleView {
     this.shownHp = [600, 600];
     this.i = -1;
     this.evStart = 0;
-    this.dur = Math.max(1600, Math.min(3400, 150000 / Math.max(log.length, 1)));
+    // 진행 중인 배틀은 행동당 2.2초 (서버가 고를 시간을 이 기준으로 줌)
+    this.dur = this.final ? Math.max(1600, Math.min(3400, 150000 / Math.max(log.length, 1))) : 2200;
     this.speed = 1;
     this.parts = [];
     this.floats = [];
     this.flash = 0;
     this.done = false;
+    this.idle = false;
     this.enterAt = [0, 0];
-    this.say(`${names[0]} vs ${names[1]} — 배틀 시작!`);
+    this.say(`${esc(names[0])} vs ${esc(names[1])} — 배틀 시작!`);
     this.last = performance.now();
     this.clock = 0;
     this.nextAt = 1800;
     requestAnimationFrame(t => this.loop(t));
   }
   say(html) { if (this.msgEl) this.msgEl.innerHTML = html; }
-  mon(side) { return this.teams[side][Math.min(this.cur[side], 2)]; }
+  mon(side) { return this.teams[side][this.cur[side]]; }
   pos(side) { return side === 0 ? [95, 200] : [265, 200]; }
+  alive(side) { return [0, 1, 2].filter(k => this.hp[side][k] > 0); }
+  // 서버에서 새로 받은 장면 이어 붙이기
+  append(evs, final, winner) {
+    if (final) { this.final = true; this.winner = winner; }
+    this.log.push(...evs);
+    if (this.idle) {
+      this.idle = false;
+      if (this.i < this.log.length) this.start(this.i);
+      else this.reachEnd();
+    }
+  }
   skip() {
     if (this.done) return;
-    // 진행 중이던 행동은 아직 교체(cur 증가) 전이므로 그대로 적용
-    for (let i = Math.max(this.i, 0); i < this.log.length; i++) this.apply(this.log[i], true);
+    for (let i = Math.max(this.i, 0); i < this.log.length; i++) this.apply(this.log[i]);
+    for (const s of [0, 1]) { this.shownHp[s] = this.hp[s][this.cur[s]]; this.enterAt[s] = 0; }
     this.i = this.log.length;
-    this.finish();
+    this.reachEnd();
   }
-  apply(ev, quiet) {
+  apply(ev) {
     if (ev.to) return;
-    const o = 1 - ev.s;
-    this.hp[o][this.cur[o]] = ev.hp;
-    if (ev.ko && this.cur[o] < 2) { if (quiet) this.cur[o]++; }
+    if (ev.sw) { this.cur[ev.s] = ev.i; return; }
+    this.hp[1 - ev.s][this.cur[1 - ev.s]] = ev.hp;
+  }
+  reachEnd() {
+    this.i = this.log.length;
+    if (this.final) this.finish();
+    else if (!this.idle) { this.idle = true; if (this.onIdle) this.onIdle(); }
   }
   finish() {
     if (this.done) return;
     this.done = true;
-    for (const s of [0, 1]) this.shownHp[s] = this.hp[s][Math.min(this.cur[s], 2)];
     const w = this.winner;
     const mine = this.mySide === null ? "" : (w === this.mySide ? " 🎉 승리!" : " 😢 패배…");
     this.say(`<b>${esc(this.names[w])}</b> 님이 이겼어요!${mine}`);
@@ -304,6 +323,12 @@ class BattleView {
     const ev = this.log[i];
     this.i = i; this.evStart = this.clock;
     if (ev.to) { this.say("시간 초과! 남은 체력으로 승부를 가려요"); return; }
+    if (ev.sw) {
+      this.cur[ev.s] = ev.i; this.shownHp[ev.s] = this.hp[ev.s][ev.i]; this.enterAt[ev.s] = this.clock;
+      const m = this.mon(ev.s);
+      this.say(`${esc(this.names[ev.s])}: 가라, <b style="color:${TYPE_COLOR[m.type]}">${esc(m.name)}</b>!`);
+      return;
+    }
     const a = this.mon(ev.s), d = this.mon(1 - ev.s);
     let msg = `<b style="color:${TYPE_COLOR[a.type]}">${esc(a.name)}</b>의 ${ev.m === "s" ? MON_TYPES[a.type] + " 기술" : MOVE_NAME[ev.m]}!`;
     if (!ev.h) msg += " 하지만 빗나갔다!";
@@ -325,12 +350,13 @@ class BattleView {
     if (!this.canvas.isConnected) return;
     const dt = Math.min(t - this.last, 100) * this.speed; this.last = t;
     this.clock += dt;
-    // 진행
-    if (!this.done) {
-      if (this.i < 0 && this.clock >= this.nextAt) this.start(0);
-      else if (this.i >= 0 && this.i < this.log.length) {
-        const ev = this.log[this.i], p = (this.clock - this.evStart) / this.dur;
-        if (!ev._hit && p >= .35 && !ev.to) {
+    if (!this.done && !this.idle) {
+      if (this.i < 0) { if (this.clock >= this.nextAt) { if (this.log.length) this.start(0); else this.reachEnd(); } }
+      else if (this.i < this.log.length) {
+        const ev = this.log[this.i];
+        const len = ev.sw ? this.dur * .6 : this.dur;
+        const p = (this.clock - this.evStart) / len;
+        if (!ev._hit && p >= .35 && !ev.to && !ev.sw) {
           ev._hit = true;
           const o = 1 - ev.s, [x, y] = this.pos(o);
           if (ev.h) {
@@ -343,9 +369,8 @@ class BattleView {
           this.hp[o][this.cur[o]] = ev.hp;
         }
         if (p >= 1) {
-          if (ev.ko) { const o = 1 - ev.s; if (this.cur[o] < 2) { this.cur[o]++; this.shownHp[o] = 600; this.enterAt[o] = this.clock; } }
           if (this.i + 1 < this.log.length) this.start(this.i + 1);
-          else { this.i = this.log.length; this.finish(); }
+          else this.reachEnd();
         }
       }
     }
@@ -375,15 +400,15 @@ class BattleView {
       if (ev && !ev.to && ev.s === s && p < .5) x += (s === 0 ? 1 : -1) * 38 * Math.sin(Math.min(p / .5, 1) * Math.PI);
       if (this.shakeSide === s && this.clock < this.shakeUntil) x += 6 * Math.sin(this.clock / 20);
       // 쓰러짐
-      const fainted = this.hp[s][Math.min(this.cur[s], 2)] === 0;
-      if (fainted && ev && ev.ko && ev.s !== s && p > .5) { alpha = Math.max(0, 1 - (p - .5) * 2.5); y += (p - .5) * 40; }
-      if (this.done && fainted) alpha = 0;
+      const fainted = this.hp[s][this.cur[s]] === 0;
+      if (fainted && ev && ev.ko && ev.s !== s) { if (p > .5) { alpha = Math.max(0, 1 - (p - .5) * 2.5); y += (p - .5) * 40; } }
+      else if (fainted) alpha = 0;
       // 등장
       const ent = this.clock - this.enterAt[s];
       if (this.enterAt[s] && ent < 500) x += (s === 0 ? -1 : 1) * (500 - ent) * .25;
       drawMonster(c, m.type, x, y, 34, s === 0 ? 1 : -1, t, alpha);
       // 체력바
-      const target = this.hp[s][Math.min(this.cur[s], 2)];
+      const target = this.hp[s][this.cur[s]];
       this.shownHp[s] += (target - this.shownHp[s]) * .12;
       const bx = s === 0 ? 12 : 192, by = s === 0 ? 14 : 14;
       c.fillStyle = "rgba(20,21,28,.85)";
@@ -398,7 +423,7 @@ class BattleView {
       c.fillStyle = "#9aa0a6"; c.font = `10px ${FONT}`; c.textAlign = "left";
       c.fillText(String(this.names[s]).slice(0, 10), bx + 8, by + 44);
       for (let k = 0; k < 3; k++) {
-        const dead = k < this.cur[s] || (k === this.cur[s] && this.hp[s][k] === 0);
+        const dead = this.hp[s][k] === 0;
         c.fillStyle = dead ? "#555" : TYPE_COLOR[this.teams[s][k].type];
         c.beginPath(); c.arc(bx + 116 + k * 13, by + 40, 5, 0, 7); c.fill();
       }
@@ -431,42 +456,74 @@ class BattleView {
   }
 }
 
-// 데모 모드에서 쓰는 배틀 계산 (서버 battle_sim 과 같은 규칙)
-function simulateBattle(ta, tb, seed) {
-  let s = seed % 2147483647 || 1;
-  const rnd = n => (s = s * 48271 % 2147483647) % n;
-  const K = 500, gap = m => Math.floor(1000000 / (m.rage + K));
-  const teams = [ta, tb].map(t => t.map(m => ({ ...m, hp: 600, g: 0 })));
-  const cur = [0, 0], nt = [gap(teams[0][0]), gap(teams[1][0])], log = [];
-  let winner = null;
-  for (let i = 0; i < 160 && winner === null; i++) {
+// 데모 모드에서 쓰는 배틀 계산 (서버 battle_step / battle_choose 와 같은 규칙)
+const B_K = 500, bGap = m => Math.floor(1000000 / (m.rage + B_K));
+function battleNew(ta, tb, seed) {
+  return { s: seed % 2147483647 || 1, hp: [600, 600, 600, 600, 600, 600], g: [0, 0, 0, 0, 0, 0], cur: [0, 0],
+    nt: [bGap(ta[0]), bGap(tb[0])], n: 0, wait: null, t: 0, w: null };
+}
+function battleStep(st, ta, tb) {
+  const teams = [ta, tb], { hp, g, cur, nt } = st, ev = [];
+  const rnd = n => (st.s = st.s * 48271 % 2147483647) % n;
+  while (st.n < 160) {
+    st.n++;
     const sd = nt[0] < nt[1] ? 0 : nt[1] < nt[0] ? 1 : rnd(2), o = 1 - sd;
+    const mi = sd * 3 + cur[sd], ti = o * 3 + cur[o];
     const me = teams[sd][cur[sd]], tg = teams[o][cur[o]];
-    const mult = typeMult(me.type, tg.type), skp = Math.floor(40 * (me.tec + K) / K);
+    const mult = typeMult(me.type, tg.type), skp = Math.floor(40 * (me.tec + B_K) / B_K);
     let mv, pw, acc, m2;
-    if (me.g >= 100) { mv = "b"; acc = 100; [pw, m2] = mult > 0 ? [skp, mult] : [40, 2]; pw = Math.floor(pw * 5 / 2); me.g = 0; }
+    if (g[mi] >= 100) { mv = "b"; acc = 100; [pw, m2] = mult > 0 ? [skp, mult] : [40, 2]; pw = Math.floor(pw * 5 / 2); g[mi] = 0; }
     else if (skp * mult * 90 > 40 * 2 * 95) { mv = "s"; pw = skp; acc = 90; m2 = mult; }
     else { mv = "n"; pw = 40; acc = 95; m2 = 2; }
     const hit = rnd(100) < acc;
     let crit = 0, dmg = 0;
     if (hit) {
       crit = rnd(100) < 6 ? 1 : 0;
-      dmg = Math.max(Math.floor(pw * (me.atk + K) * m2 * (85 + rnd(16)) * (crit ? 3 : 2) / ((tg.def + K) * 400)), 1);
-      tg.hp = Math.max(0, tg.hp - dmg); tg.g += 10;
+      dmg = Math.max(Math.floor(pw * (me.atk + B_K) * m2 * (85 + rnd(16)) * (crit ? 3 : 2) / ((tg.def + B_K) * 400)), 1);
+      hp[ti] = Math.max(0, hp[ti] - dmg); g[ti] += 10;
     }
-    if (mv !== "b") me.g += 25;
-    nt[sd] += gap(me);
-    const ev = { s: sd, m: mv, h: hit ? 1 : 0, c: crit, x: m2, d: dmg, hp: tg.hp };
-    log.push(ev);
-    if (tg.hp === 0) {
-      ev.ko = 1;
-      if (++cur[o] >= 3) winner = sd;
-      else nt[o] = nt[sd] + Math.floor(gap(teams[o][cur[o]]) / 2);
+    if (mv !== "b") g[mi] += 25;
+    nt[sd] += bGap(me);
+    const e = { s: sd, m: mv, h: hit ? 1 : 0, c: crit, x: m2, d: dmg, hp: hp[ti] };
+    ev.push(e);
+    if (hp[ti] === 0) {
+      e.ko = 1;
+      if (hp[o * 3] + hp[o * 3 + 1] + hp[o * 3 + 2] === 0) st.w = sd;
+      else { st.wait = o; st.t = nt[sd]; }
+      return ev;
     }
   }
-  if (winner === null) {
-    const h = teams.map(t => t.reduce((a, m) => a + m.hp, 0));
-    winner = h[0] >= h[1] ? 0 : 1; log.push({ to: 1 });
+  st.w = hp[0] + hp[1] + hp[2] >= hp[3] + hp[4] + hp[5] ? 0 : 1;
+  ev.push({ to: 1 });
+  return ev;
+}
+function battleChoose(st, side, idx, ta, tb) {
+  if (st.wait !== side || !st.hp[side * 3 + idx]) throw new Error("고를 수 없어요");
+  st.cur[side] = idx;
+  st.nt[side] = st.t + Math.floor(bGap([ta, tb][side][idx]) / 2);
+  st.wait = null;
+  return [{ sw: 1, s: side, i: idx }, ...battleStep(st, ta, tb)];
+}
+function battleAutoIdx(st, ta, tb) {
+  const side = st.wait, mine = [ta, tb][side], opp = [ta, tb][1 - side][st.cur[1 - side]].type;
+  let best = null, bs = null;
+  for (let i = 0; i < 3; i++) {
+    if (!st.hp[side * 3 + i]) continue;
+    const sc = typeMult(mine[i].type, opp) - typeMult(opp, mine[i].type);
+    if (bs === null || sc > bs) { best = i; bs = sc; }
   }
-  return { w: winner, log };
+  return best;
+}
+function simulateBattle(ta, tb, seed) {
+  const st = battleNew(ta, tb, seed);
+  const log = battleStep(st, ta, tb);
+  while (st.w === null) log.push(...battleChoose(st, st.wait, battleAutoIdx(st, ta, tb), ta, tb));
+  return { w: st.w, log };
+}
+// 고르기 화면용: 내 몬스터(t)가 상대(o)에게 유리한지
+function matchup(t, o) {
+  const mine = typeMult(t, o), theirs = typeMult(o, t);
+  const x = v => ["×0", "×0.5", "×1", "", "×2"][v];
+  return { label: mine > theirs ? "유리" : mine < theirs ? "불리" : "보통", cls: mine > theirs ? "good" : mine < theirs ? "bad" : "even",
+    text: `내 기술 ${x(mine)} · 상대 기술 ${x(theirs)}` };
 }

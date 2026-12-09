@@ -45,28 +45,41 @@ class Rng:
         return self.s % n
 
 
-def simulate(team_a, team_b, seed):
-    """team: [{"name","type","atk","def","tec","rage"} x3]. 반환: (winner 0/1, log)"""
-    rnd = Rng(seed)
-    teams = [[dict(m, hp=HP, g=0) for m in t] for t in (team_a, team_b)]
-    gap = lambda m: SPEED // (m["rage"] + K)
-    cur = [0, 0]
-    nt = [gap(teams[0][0]), gap(teams[1][0])]   # 다음 행동 시각
-    log = []
-    winner = None
-    for _ in range(MAX_ACTIONS):
+# 배틀은 "누가 쓰러질 때까지" 단위로 진행 → 쓰러진 쪽이 다음 몬스터를 고르면 이어서 진행
+# state: s(난수), hp[6], g[6](폭주 게이지), cur[2](나와 있는 몬스터 번호), nt[2](다음 행동 시각),
+#        n(행동 수), wait(고를 차례인 쪽 또는 None), t(쓰러진 시각), w(승자 또는 None)
+# 몬스터 번호: A팀 0~2 → 0~2, B팀 0~2 → 3~5
+def gap(m): return SPEED // (m["rage"] + K)
+
+
+def new_state(ta, tb, seed):
+    return {"s": seed % 2147483647 or 1, "hp": [HP] * 6, "g": [0] * 6, "cur": [0, 0],
+            "nt": [gap(ta[0]), gap(tb[0])], "n": 0, "wait": None, "t": 0, "w": None}
+
+
+def step(st, ta, tb):
+    teams = (ta, tb)
+    hp, g, cur, nt = st["hp"], st["g"], st["cur"], st["nt"]
+
+    def rnd(n):
+        st["s"] = st["s"] * 48271 % 2147483647
+        return st["s"] % n
+    ev = []
+    while st["n"] < MAX_ACTIONS:
+        st["n"] += 1
         if nt[0] < nt[1]: s = 0
         elif nt[1] < nt[0]: s = 1
         else: s = rnd(2)
         o = 1 - s
+        mi, ti = s * 3 + cur[s], o * 3 + cur[o]
         me, tg = teams[s][cur[s]], teams[o][cur[o]]
         mult = CHART[me["type"]][tg["type"]]
         skp = NORM_POW * (me["tec"] + K) // K          # 타입 기술 위력: 40 ~ 120
-        if me["g"] >= 100:
+        if g[mi] >= 100:
             mv, acc = "b", 100
             pw, m2 = (skp, mult) if mult > 0 else (NORM_POW, 2)
             pw = pw * 5 // 2
-            me["g"] = 0
+            g[mi] = 0
         elif skp * mult * SK_ACC > NORM_POW * 2 * NORM_ACC:
             mv, pw, acc, m2 = "s", skp, SK_ACC, mult
         else:
@@ -79,24 +92,53 @@ def simulate(team_a, team_b, seed):
             num = pw * (me["atk"] + K) * m2 * (85 + rnd(16)) * (3 if crit else 2)
             den = (tg["def"] + K) * 2 * 100 * 2
             dmg = max(num // den, 1)
-            tg["hp"] = max(0, tg["hp"] - dmg)
-            tg["g"] += G_HIT
-        if mv != "b": me["g"] += G_ACT
+            hp[ti] = max(0, hp[ti] - dmg)
+            g[ti] += G_HIT
+        if mv != "b": g[mi] += G_ACT
         nt[s] += gap(me)
-        ev = {"s": s, "m": mv, "h": int(hit), "c": crit, "x": m2, "d": dmg, "hp": tg["hp"]}
-        log.append(ev)
-        if tg["hp"] == 0:
-            ev["ko"] = 1
-            cur[o] += 1
-            if cur[o] >= 3:
-                winner = s
-                break
-            nt[o] = nt[s] + gap(teams[o][cur[o]]) // 2
-    if winner is None:   # 시간 초과: 남은 HP 합이 큰 쪽 (같으면 도전자)
-        r = [sum(m["hp"] for m in t) for t in teams]
-        winner = 0 if r[0] >= r[1] else 1
-        log.append({"to": 1})
-    return winner, log
+        e = {"s": s, "m": mv, "h": int(hit), "c": crit, "x": m2, "d": dmg, "hp": hp[ti]}
+        ev.append(e)
+        if hp[ti] == 0:
+            e["ko"] = 1
+            if sum(hp[o * 3:o * 3 + 3]) == 0:
+                st["w"] = s
+            else:
+                st["wait"] = o
+                st["t"] = nt[s]
+            return ev
+    # 시간 초과: 남은 HP 합이 큰 쪽 (같으면 도전자)
+    st["w"] = 0 if sum(hp[0:3]) >= sum(hp[3:6]) else 1
+    ev.append({"to": 1})
+    return ev
+
+
+def choose(st, side, idx, ta, tb):
+    assert st["wait"] == side and st["hp"][side * 3 + idx] > 0
+    st["cur"][side] = idx
+    st["nt"][side] = st["t"] + gap((ta, tb)[side][idx]) // 2
+    st["wait"] = None
+    return [{"sw": 1, "s": side, "i": idx}] + step(st, ta, tb)
+
+
+def auto_idx(st, ta, tb):
+    """시간 안에 안 고르면: 상대 몬스터에게 상성이 가장 유리한 몬스터 (같으면 앞 번호)"""
+    side = st["wait"]
+    mine, opp = (ta, tb)[side], (ta, tb)[1 - side][st["cur"][1 - side]]["type"]
+    best, bs = None, None
+    for i in range(3):
+        if st["hp"][side * 3 + i] == 0: continue
+        sc = CHART[mine[i]["type"]][opp] - CHART[opp][mine[i]["type"]]
+        if bs is None or sc > bs: best, bs = i, sc
+    return best
+
+
+def simulate(team_a, team_b, seed):
+    """양쪽 모두 자동 선택으로 끝까지. 반환: (winner 0/1, log)"""
+    st = new_state(team_a, team_b, seed)
+    log = step(st, team_a, team_b)
+    while st["w"] is None:
+        log += choose(st, st["wait"], auto_idx(st, team_a, team_b), team_a, team_b)
+    return st["w"], log
 
 
 # ----- 밸런스 테스트 -----
