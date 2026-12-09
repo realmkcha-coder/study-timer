@@ -388,6 +388,31 @@ async function openGacha() {
   draw(null);
 }
 
+// 친구 도감: 이름 · 타입 · 별만 (스탯은 비공개)
+async function openFriendDex(uid, nick, back) {
+  const body = openModal(`<h2>📖 ${esc(nick)}님의 도감</h2><div class="empty">불러오는 중…</div>`);
+  let mons;
+  try { mons = await api.friendMonsters(uid); }
+  catch (err) { body.innerHTML = `<h2>📖 ${esc(nick)}님의 도감</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  body.innerHTML = `<h2>📖 ${esc(nick)}님의 도감 <span class="sub">${mons.length}마리</span></h2>
+    <p class="sub small">🔒 몬스터 스탯은 비공개예요. 이름 · 타입 · 강화 별만 보여요.</p>
+    <div class="dex" id="fdList"></div>
+    ${back ? `<button class="btn gray wide" id="fdBack" style="margin-top:12px">← 돌아가기</button>` : ""}`;
+  if (back) $("fdBack").onclick = back;
+  const list = $("fdList");
+  if (!mons.length) list.innerHTML = `<div class="empty">아직 몬스터가 없어요</div>`;
+  for (const m of mons) {
+    const card = document.createElement("div");
+    card.className = "mcard" + ((m.star || 1) > 1 ? " star" + m.star : "");
+    card.innerHTML = `<canvas></canvas><div class="mname">${esc(m.name)}</div>${starTag(m.star)}
+      <div class="mtype">${typeBadge(m.type)} ${esc(typeName(m.type))}</div>
+      <div class="sub small" style="margin-top:6px">🔒 스탯 비공개</div>`;
+    list.appendChild(card);
+    monIcon(card.querySelector("canvas"), m.type);
+  }
+}
+
 function typeLine(label, arr) {
   return `<div class="tline"><span class="sub small">${label}</span> ${arr.length
     ? arr.map(t => `<span class="tchip">${typeBadge(t)}${esc(MON_TYPES[t])}</span>`).join("") : "<span class='sub small'>없음</span>"}</div>`;
@@ -771,10 +796,12 @@ async function openProfile(u) {
     ${r.is_me ? "" : `<div class="row" style="margin:10px 0">
       <button class="btn crimson" id="pfCh" ${r.can_fight ? "" : "disabled"}>⚔️ 도전하기</button>
       ${r.is_friend ? "" : `<button class="btn teal" id="pfFr" ${r.req_sent ? "disabled" : ""}>${r.req_sent ? "신청됨" : r.req_got ? "친구 수락" : "＋ 친구 신청"}</button>`}</div>
-      <p class="small" style="text-align:center">${rewardPreview(me.rating, r.rating)}</p>`}
+      <p class="small" style="text-align:center">${rewardPreview(me.rating, r.rating)}</p>
+      ${r.is_friend ? `<button class="btn purple wide" id="pfDex" style="margin-bottom:8px">📖 ${esc(r.nickname)}님의 도감 보기</button>` : ""}`}
     <h3 class="step">최근 배틀</h3><div id="pfList"></div>`;
   if (!r.is_me) {
     $("pfCh").onclick = () => challengeUser(r);
+    if ($("pfDex")) $("pfDex").onclick = () => openFriendDex(r.id, r.nickname, () => openProfile(r));
     if ($("pfFr")) $("pfFr").onclick = e => r.req_got
       ? api.respondFriend(r.id, true).then(() => { toast("친구가 됐어요!"); refreshSummary(); openProfile(r); }, err => toast(errText(err)))
       : sendFriendReq(r, e.target);
@@ -1057,6 +1084,7 @@ function demoOpenGame(what) {
   if (what === "exchange") openExchange();
   if (what === "event") openEvent();
   if (what === "titles") openTitles();
+  if (what === "fdex") openFriendDex("f1", "민지");
   if (what === "gacha") openGacha().then(() => setTimeout(() => document.querySelector('[data-n="10"]').click(), 200));
   if (what === "monster5") loadDex().then(ms => openMonster(ms[1]));
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }

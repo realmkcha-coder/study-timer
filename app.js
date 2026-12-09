@@ -120,6 +120,7 @@ function realApi() {
     advanceOverdue: () => rpc("advance_overdue"),
     setReferrer: code => rpc("set_referrer", { p_code: code }),
     setTitle: t => rpc("set_title", { p_title: t }),
+    friendMonsters: uid => rpc("friend_monsters", { p_uid: uid }),
     gachaPull: n => rpc("gacha_pull", { p_n: n }),
     enhance: (id, star) => rpc("enhance", { p_monster: id, p_star: star }),
     referralCount: uid => rpc("referral_count", { p_uid: uid }),
@@ -264,6 +265,10 @@ function demoGame() {
     async wallet() { return { ...wal, referral_cnt: 4, referral_hetban: 1, referred_by: "민지", title: wal.title || null,
       titles: ["뉴비"], newbie_until: new Date(Date.now() + 9 * 86400e3).toISOString() }; },
     async setReferrer() { return { ok: true }; }, async referralCount() { return 4; },
+    async friendMonsters() {
+      return [{ id: 31, name: "번개칩", type: 11, star: 4 }, { id: 32, name: "와인킹", type: 12, star: 2 },
+        { id: 33, name: "빡준", type: 16, star: 1 }, { id: 34, name: "유령전전", type: 7, star: 1 }];
+    },
     async gachaPull(n) {
       if (wal.gacha < n) throw new Error("가챠권이 부족해요");
       wal.gacha -= n;
@@ -781,7 +786,8 @@ function openRecords(owner) {
     <canvas class="chart" id="chart"></canvas>
     <div class="summary" id="sum"></div>
     <div class="detail" id="det"></div>
-    ${fr ? `<button class="btn gray wide" id="unfriend" style="margin-top:16px">친구 삭제</button>` : ""}`);
+    ${fr ? `<button class="btn purple wide" id="frDex" style="margin-top:16px">📖 ${esc(owner.nickname)}님의 도감 보기</button>
+      <button class="btn gray wide" id="unfriend" style="margin-top:8px">친구 삭제</button>` : ""}`);
 
   if (fr) {
     const pd = new Pet($("hd"), "dragon"), pm = new Pet($("hm"), "demon");
@@ -796,6 +802,7 @@ function openRecords(owner) {
     };
     upd(now());
     liveUpdaters.push(upd);
+    $("frDex").onclick = () => openFriendDex(owner.id, owner.nickname, () => openRecords(owner));
     $("unfriend").onclick = async () => {
       if (!confirm(`${owner.nickname}님을 친구에서 삭제할까요?`)) return;
       try { await api.removeFriend(owner.id); await refreshSummary(); toast("친구를 삭제했어요"); openFriends(); }
