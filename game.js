@@ -85,7 +85,16 @@ async function refreshStatus() {
       else toast(`⚔️ ${fresh[0].from}님이 배틀을 신청했어요!`, 4000);
     }
     // 내가 보낸 도전의 결과
-    if (st.results.length && !modalOpen()) showResultPopup(st.results[0]);
+    // 한 번만 알림 (✕로 닫아도 다시 뜨지 않게, 띄우는 순간 확인 처리)
+    const seenRes = new Set(JSON.parse(localStorage.getItem("seenResults") || "[]"));
+    const newRes = st.results.filter(r => !seenRes.has(r.id));
+    for (const r of st.results) api.markSeen(r.id).catch(() => {});
+    if (newRes.length) {
+      for (const r of newRes) seenRes.add(r.id);
+      localStorage.setItem("seenResults", JSON.stringify([...seenRes].slice(-200)));
+      if (!modalOpen()) showResultPopup(newRes[newRes.length - 1]);
+      else toast(`⚔️ ${newRes[0].vs}님과의 배틀 결과가 나왔어요`, 3500);
+    }
     render();
   } catch { /* 다음에 다시 */ }
   statusBusy = false;
@@ -112,12 +121,10 @@ function showResultPopup(r) {
     <p><b>${esc(r.vs)}</b>님이 ${done ? "도전을 수락했어요!" : "도전을 거절했어요. 파이트권은 쓰지 않았어요."}</p>
     ${done ? `<button class="btn crimson" id="rpView">배틀 보기</button>` : ""}
     <button class="btn gray" id="rpOk">${done ? "결과만 확인" : "확인"}</button></div>`);
-  const seen = () => api.markSeen(r.id).catch(() => {});
-  if (done) $("rpView").onclick = () => { seen(); playBattle(r.id, r.vs); };
-  $("rpOk").onclick = async () => {
-    await seen();
+  if (done) $("rpView").onclick = () => playBattle(r.id, r.vs);
+  $("rpOk").onclick = () => {
     if (done) toast(r.won ? `🎉 ${r.vs}님에게 이겼어요!` : `😢 ${r.vs}님에게 졌어요`, 3500);
-    closeModal(); refreshStatus();
+    closeModal();
   };
 }
 
