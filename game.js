@@ -261,12 +261,13 @@ function renderQuickBox() {
 function showChallengePopup(c) {
   openModal(`<div class="dlg">
     <h2>⚔️ 배틀 신청!</h2>
-    <p><b>${esc(c.from)}</b>${ratingTag(c.from_rating)}님이 배틀을 신청했어요.<br><span class="sub">10분 안에 수락하지 않으면 사라져요. 수락하면 양쪽 모두 파이트권 1장을 써요.</span></p>
+    <p><b>${esc(c.from)}</b>${ratingTag(c.from_rating)}<span id="pcPres">${presenceOf(c.from_id)}</span>님이 배틀을 신청했어요.<br><span class="sub">10분 안에 수락하지 않으면 사라져요. 수락하면 양쪽 모두 파이트권 1장을 써요.</span></p>
     <p class="small">${rewardPreview(me.rating, c.from_rating)}</p>
     <button class="btn crimson" id="pcOk">수락하고 3마리 고르기</button>
     <button class="btn gray" id="pcNo">거절</button>
     <button class="btn gray" data-close>나중에</button></div>`);
   $("pcOk").onclick = () => acceptChallenge(c);
+  refreshPresence().then(() => { if ($("pcPres")) $("pcPres").innerHTML = presenceOf(c.from_id); });
   $("pcNo").onclick = async () => {
     try { await api.respond(c.id, false); toast("거절했어요"); closeModal(); refreshStatus(); }
     catch (err) { toast(errText(err)); }
@@ -605,8 +606,9 @@ async function openArena() {
   try { [st, rank, mine, w] = await Promise.all([api.status(), api.ranking(), api.recentBattles(me.id), api.wallet().catch(() => null)]); }
   catch (err) { body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2><div class="empty">${esc(errText(err))}</div>`; return; }
   if (!body.isConnected) return;
-  if (w) { st.rice = w.rice; st.hetban = w.hetban; }
+  if (w) { st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; }
   gameStatus = st; render();
+  rememberPresence(rank);
   body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
     <div class="arena-top">🎫 파이트권 <b>${st.tickets}</b>장 · 📖 도감 <b>${st.monsters}</b>마리
       ${w ? `<div class="wallet">🌾 쌀 <b>${w.rice}</b> · 🍚 햇반 <b>${w.hetban}</b>
@@ -625,7 +627,7 @@ async function openArena() {
   const inbox = $("arIn");
   for (const c of st.incoming) {
     const d = document.createElement("div"); d.className = "inbox";
-    d.innerHTML = `<span>⚔️ <b>${esc(c.from)}</b>${ratingTag(c.from_rating)}님의 도전! <span class="sub small">${ago(c.at)}</span></span>
+    d.innerHTML = `<span>⚔️ <b>${esc(c.from)}</b>${ratingTag(c.from_rating)}님의 도전!${presenceOf(c.from_id)} <span class="sub small">${ago(c.at)}</span></span>
       <span><button class="btn crimson sm">수락</button><button class="btn gray sm">거절</button></span>`;
     const [ok, no] = d.querySelectorAll("button");
     ok.onclick = () => acceptChallenge(c);
@@ -634,7 +636,7 @@ async function openArena() {
   }
   for (const c of st.outgoing) {
     const d = document.createElement("div"); d.className = "inbox";
-    d.innerHTML = `<span>⏳ <b>${esc(c.to)}</b>님의 수락 기다리는 중 <span class="sub small">${ago(c.at)}</span></span>
+    d.innerHTML = `<span>⏳ <b>${esc(c.to)}</b>님의 수락 기다리는 중${presenceOf(c.to_id)} <span class="sub small">${ago(c.at)}</span></span>
       <span><button class="btn gray sm">취소</button></span>`;
     d.querySelector("button").onclick = async () => { try { await api.cancelChallenge(c.id); toast("도전을 취소했어요"); openArena(); } catch (err) { toast(errText(err)); } };
     inbox.appendChild(d);
@@ -747,7 +749,7 @@ function battleList(el, rows, myName) {
   for (const b of rows) {
     const d = document.createElement("div"); d.className = "brow";
     d.innerHTML = `<span class="${b.won ? "win" : "lose"}">${b.won ? "승" : "패"}</span>
-      <span>vs <b>${esc(b.opponent)}</b>${ratingTag(b.opp_rating)} ${deltaTag(b.delta)} ${rewardTag(b.reward)} <span class="sub small">${ago(b.at)}</span></span>
+      <span>vs <b>${esc(b.opponent)}</b>${ratingTag(b.opp_rating)}${presenceOf(b.id)} ${deltaTag(b.delta)} ${rewardTag(b.reward)} <span class="sub small">${ago(b.at)}</span></span>
       ${b.mine ? `<button class="btn gray sm">다시 보기</button>` : ""}`;
     if (b.mine) d.querySelector("button").onclick = () => playBattle(b.battle_id, b.opponent);
     el.appendChild(d);
@@ -760,6 +762,7 @@ async function openProfile(u) {
   try { [rows, rank] = await Promise.all([api.recentBattles(u.id), api.ranking()]); }
   catch (err) { body.innerHTML = `<h2>👤 ${esc(u.nickname)}</h2><div class="empty">${esc(errText(err))}</div>`; return; }
   if (!body.isConnected) return;
+  rememberPresence(rank);
   const r = rank.find(x => x.id === u.id) || u;
   const pos = rank.findIndex(x => x.id === u.id) + 1;
   const total = (+r.wins || 0) + (+r.losses || 0);
@@ -785,6 +788,20 @@ async function openProfile(u) {
   api.referralCount(r.id).then(n => { if ($("pfRef") && n) $("pfRef").textContent = `🎉 친구 추천 ${n}명`; }, () => {});
 }
 
+// 접속 상태 캐시 (랭킹·친구 목록에서 받아 둠) → 배틀장 곳곳에 온라인/최근 접속 표시
+const presence = new Map();
+let presenceAt = 0;
+function rememberPresence(rows, all = true) {
+  for (const u of rows || []) if (u && u.id) presence.set(u.id, u);
+  if (all) presenceAt = Date.now();     // 랭킹(전체)을 받았을 때만 갱신 시각 기록
+}
+const presenceOf = id => presenceTag(presence.get(id));
+// 오래됐으면 랭킹을 다시 받아 표시 갱신
+async function refreshPresence(force) {
+  if (!force && Date.now() - presenceAt < 20e3) return;
+  try { rememberPresence(await api.ranking()); } catch { /* 다음에 */ }
+}
+
 async function playBattle(id, oppName) {
   const body = openModal(`<h2>⚔️ 배틀</h2><div class="empty">불러오는 중…</div>`);
   let b;
@@ -792,7 +809,11 @@ async function playBattle(id, oppName) {
   if (!body.isConnected) return;
   const mySide = b.a === me.id ? 0 : b.b === me.id ? 1 : null;
   const names = mySide === 0 ? [me.nickname, oppName] : [oppName, me.nickname];
-  body.innerHTML = `<h2>⚔️ ${esc(names[0])} vs ${esc(names[1])}</h2>
+  const oppId = mySide === 0 ? b.b : b.a;
+  const updPres = () => refreshPresence().then(() => { if ($("btPres")) $("btPres").innerHTML = presenceOf(oppId); });
+  updPres();
+  const presTimer = setInterval(() => { if (!document.getElementById("btPres")) clearInterval(presTimer); else updPres(); }, 20e3);
+  body.innerHTML = `<h2>⚔️ ${esc(names[0])} vs ${esc(names[1])}<span id="btPres">${presenceOf(oppId)}</span></h2>
     <canvas class="arena" id="btCv" data-bid="${id}"></canvas>
     <div class="bmsg" id="btMsg"></div>
     <div id="btChoose" class="choose hidden"></div>

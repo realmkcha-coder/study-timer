@@ -480,6 +480,7 @@ async function refreshSummary() {
   const rows = await api.summary();
   me = rows.find(r => r.is_me) || null;
   friends = rows.filter(r => !r.is_me);
+  if (typeof rememberPresence === "function") rememberPresence(friends, false);
   summaryDay = studyDay(now());
   summaryAt = Date.now();
   // 아직 서버에 못 보낸 집중깨기는 화면에 더해서 보여줌
