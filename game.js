@@ -14,6 +14,9 @@ const ago = iso => {
   return seoulDay(Date.parse(iso));
 };
 const typeName = t => `${MON_TYPES[t]}`;
+// 닉네임 옆 레이팅 (판 수가 적으면 ? 표시, chess.com 처럼)
+const ratingTag = (r, prov) => r == null ? "" : `<span class="rating" title="레이팅">${r}${prov ? "?" : ""}</span>`;
+const deltaTag = d => d == null ? "" : `<span class="delta ${d >= 0 ? "up" : "down"}">${d >= 0 ? "+" : ""}${d}</span>`;
 const strongVs = t => [...Array(18).keys()].filter(d => typeMult(t, d) === 4);
 const weakTo = t => [...Array(18).keys()].filter(a => typeMult(a, t) === 4);
 const modalOpen = () => !$("modal").classList.contains("hidden");
@@ -103,7 +106,7 @@ async function refreshStatus() {
 function showChallengePopup(c) {
   openModal(`<div class="dlg">
     <h2>⚔️ 배틀 신청!</h2>
-    <p><b>${esc(c.from)}</b>님이 배틀을 신청했어요.<br><span class="sub">10분 안에 수락하지 않으면 사라져요. 수락하면 양쪽 모두 파이트권 1장을 써요.</span></p>
+    <p><b>${esc(c.from)}</b>${ratingTag(c.from_rating)}님이 배틀을 신청했어요.<br><span class="sub">10분 안에 수락하지 않으면 사라져요. 수락하면 양쪽 모두 파이트권 1장을 써요.</span></p>
     <button class="btn crimson" id="pcOk">수락하고 3마리 고르기</button>
     <button class="btn gray" id="pcNo">거절</button>
     <button class="btn gray" data-close>나중에</button></div>`);
@@ -119,6 +122,7 @@ function showResultPopup(r) {
   openModal(`<div class="dlg">
     <h2>${done ? "⚔️ 배틀 결과가 나왔어요" : "배틀 신청 거절"}</h2>
     <p><b>${esc(r.vs)}</b>님이 ${done ? "도전을 수락했어요!" : "도전을 거절했어요. 파이트권은 쓰지 않았어요."}</p>
+    ${done && r.rating != null ? `<p>내 레이팅 <b>${r.rating}</b> ${deltaTag(r.delta)}</p>` : ""}
     ${done ? `<button class="btn crimson" id="rpView">배틀 보기</button>` : ""}
     <button class="btn gray" id="rpOk">${done ? "결과만 확인" : "확인"}</button></div>`);
   if (done) $("rpView").onclick = () => playBattle(r.id, r.vs);
@@ -368,7 +372,7 @@ async function openArena() {
   const inbox = $("arIn");
   for (const c of st.incoming) {
     const d = document.createElement("div"); d.className = "inbox";
-    d.innerHTML = `<span>⚔️ <b>${esc(c.from)}</b>님의 도전! <span class="sub small">${ago(c.at)}</span></span>
+    d.innerHTML = `<span>⚔️ <b>${esc(c.from)}</b>${ratingTag(c.from_rating)}님의 도전! <span class="sub small">${ago(c.at)}</span></span>
       <span><button class="btn crimson sm">수락</button><button class="btn gray sm">거절</button></span>`;
     const [ok, no] = d.querySelectorAll("button");
     ok.onclick = () => acceptChallenge(c);
@@ -384,7 +388,7 @@ async function openArena() {
   }
   for (const f of st.friend_reqs) {
     const d = document.createElement("div"); d.className = "inbox";
-    d.innerHTML = `<span>👥 <b>${esc(f.nickname)}</b>님의 친구 신청</span>
+    d.innerHTML = `<span>👥 <b>${esc(f.nickname)}</b>${ratingTag(f.rating)}님의 친구 신청</span>
       <span><button class="btn teal sm">수락</button><button class="btn gray sm">거절</button></span>`;
     const [ok, no] = d.querySelectorAll("button");
     const answer = async yes => {
@@ -404,7 +408,7 @@ async function openArena() {
       : u.req_got ? `<button class="btn teal sm" data-a="acc">친구 수락</button>`
       : u.req_sent ? `<span class="tag">신청됨</span>` : `<button class="btn gray sm" data-a="fr">＋친구</button>`;
     d.innerHTML = `<div class="rk">${medal}</div>
-      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${u.is_me ? " (나)" : ""}</div>
+      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : ""}</div>
         <div class="sub small">${esc(u.bio || "")}</div></div>
       <div class="rwl"><b>${u.wins}</b>승 ${u.losses}패</div>
       <div class="ract">${u.is_me ? "" : `<button class="btn crimson sm" data-a="ch" ${u.can_fight ? "" : "disabled title='파이트권 없음'"}>⚔️</button>`}${fbtn}</div>`;
@@ -425,7 +429,7 @@ function battleList(el, rows, myName) {
   for (const b of rows) {
     const d = document.createElement("div"); d.className = "brow";
     d.innerHTML = `<span class="${b.won ? "win" : "lose"}">${b.won ? "승" : "패"}</span>
-      <span>vs <b>${esc(b.opponent)}</b> <span class="sub small">${ago(b.at)}</span></span>
+      <span>vs <b>${esc(b.opponent)}</b>${ratingTag(b.opp_rating)} ${deltaTag(b.delta)} <span class="sub small">${ago(b.at)}</span></span>
       ${b.mine ? `<button class="btn gray sm">다시 보기</button>` : ""}`;
     if (b.mine) d.querySelector("button").onclick = () => playBattle(b.battle_id, b.opponent);
     el.appendChild(d);
@@ -441,10 +445,12 @@ async function openProfile(u) {
   const r = rank.find(x => x.id === u.id) || u;
   const pos = rank.findIndex(x => x.id === u.id) + 1;
   const total = (+r.wins || 0) + (+r.losses || 0);
-  body.innerHTML = `<h2>👤 ${esc(r.nickname)}</h2>
+  body.innerHTML = `<h2>👤 ${esc(r.nickname)}${ratingTag(r.rating, r.provisional)}</h2>
     <div class="pf-bio">${esc(r.bio || "자기소개가 없어요")}</div>
-    <div class="pf-stat"><div><b>${r.wins || 0}</b><span>승</span></div><div><b>${r.losses || 0}</b><span>패</span></div>
+    <div class="pf-stat"><div><b>${r.rating ?? 1500}${r.provisional ? "?" : ""}</b><span>레이팅</span></div>
+      <div><b>${r.wins || 0}승 ${r.losses || 0}패</b><span>전적</span></div>
       <div><b>${total ? Math.round(r.wins / total * 100) : 0}%</b><span>승률</span></div><div><b>${pos || "-"}</b><span>랭킹</span></div></div>
+    ${r.provisional ? `<p class="sub small" style="text-align:center">레이팅 뒤의 ?는 아직 판 수가 적어 정확하지 않다는 뜻이에요</p>` : ""}
     ${r.is_me ? "" : `<div class="row" style="margin:10px 0">
       <button class="btn crimson" id="pfCh" ${r.can_fight ? "" : "disabled"}>⚔️ 도전하기</button>
       ${r.is_friend ? "" : `<button class="btn teal" id="pfFr" ${r.req_sent ? "disabled" : ""}>${r.req_sent ? "신청됨" : r.req_got ? "친구 수락" : "＋ 친구 신청"}</button>`}</div>`}
@@ -477,9 +483,12 @@ async function playBattle(id, oppName) {
     $("btSkip").onclick = () => closeModal();
     const tm = $("btTeams");
     tm.classList.remove("hidden");
+    // 스탯은 내 몬스터만 (상대 스탯은 서버가 보내지 않음)
+    const rt = [[b.a_rating, b.a_delta], [b.b_rating, b.b_delta]];
     tm.innerHTML = [0, 1].map(s => `<div><div class="sub small">${esc(names[s])}의 팀 ${b.winner === s ? "🏆" : ""}</div>
+      ${rt[s][0] != null ? `<div class="small">레이팅 ${rt[s][0]} ${deltaTag(rt[s][1])}</div>` : ""}
       ${(s ? b.b_team : b.a_team).map(m => `<div class="tm">${typeBadge(m.type)} <b>${esc(m.name)}</b>
-        <span class="sub small">공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}</span></div>`).join("")}</div>`).join("");
+        ${m.atk != null ? `<span class="sub small">공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}</span>` : `<span class="sub small">스탯 비공개</span>`}</div>`).join("")}</div>`).join("");
     if (mySide !== null) { if (navigator.vibrate) navigator.vibrate(b.winner === mySide ? [60, 40, 120] : 200); }
   });
   $("btFast").onclick = () => { view.speed = view.speed === 1 ? 2 : view.speed === 2 ? 4 : 1; $("btFast").textContent = `⏩ ${view.speed === 1 ? 2 : view.speed * 2}배속`; toast(`${view.speed}배속`); };

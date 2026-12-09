@@ -1,4 +1,4 @@
-// 공부 타이머 웹앱
+﻿// 공부 타이머 웹앱
 "use strict";
 
 const SUPABASE_URL = "https://sbvybwweyjfmqizfqtyt.supabase.co";
@@ -19,7 +19,10 @@ let timeOffset = 0, serverTimeOk = false;
 const now = () => Date.now() + timeOffset;
 const DAY_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" });
 const seoulDay = ms => DAY_FMT.format(new Date(ms));                 // "2026-12-09"
-const dayStart = day => Date.parse(day + "T00:00:00+09:00");
+// 공부 하루는 한국 시간 새벽 6시에 바뀜 (서버 study_day 와 같은 기준)
+const DAY_SHIFT_MS = 6 * 3600e3;
+const studyDay = ms => seoulDay(ms - DAY_SHIFT_MS);
+const dayStart = day => Date.parse(day + "T06:00:00+09:00");
 const pad = n => String(n).padStart(2, "0");
 function fmt(sec) {
   sec = Math.max(0, Math.floor(sec));
@@ -97,9 +100,9 @@ function realApi() {
     cancelChallenge: id => rpc("cancel_challenge", { p_id: id }),
     markSeen: id => rpc("mark_seen", { p_id: id }),
     async battle(id) {
-      const { data, error } = await sb.from("battles").select("*").eq("id", id).single();
-      if (error) throw error;
-      return data;
+      const b = await rpc("get_battle", { p_id: id });
+      if (!b) throw new Error("배틀 기록을 찾을 수 없어요");
+      return b;
     },
     ranking: () => rpc("ranking"),
     recentBattles: uid => rpc("recent_battles", { p_uid: uid }),
@@ -131,10 +134,10 @@ function realApi() {
 
 // ?demo 로 열면 서버 없이 가짜 데이터로 화면 확인
 function demoApi() {
-  const today = seoulDay(Date.now());
+  const today = studyDay(Date.now());
   const users = [
-    { id: "me", nickname: "나", friend_code: "AB12CD", running_since: null, is_me: true },
-    { id: "f1", nickname: "민지", running_since: new Date(Date.now() - 50 * 60e3).toISOString() },
+    { id: "me", nickname: "나", friend_code: "AB12CD", running_since: null, is_me: true, rating: 1562 },
+    { id: "f1", nickname: "민지", rating: 1684, running_since: new Date(Date.now() - 50 * 60e3).toISOString() },
     { id: "f2", nickname: "준호", running_since: null },
   ];
   const days = {};
@@ -192,7 +195,7 @@ function demoGame() {
   ];
   const snap = m => ({ name: m.name, type: m.type, atk: m.atk, def: m.def, tec: m.tec, rage: m.rage });
   const res = simulateBattle(mons.slice(0, 3).map(snap), foe, 12345);
-  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe, winner: res.w, log: res.log } };
+  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe.map(m => ({ name: m.name, type: m.type })), winner: res.w, log: res.log, a_rating: 1562, a_delta: res.w === 0 ? 14 : -9, b_rating: 1684, b_delta: res.w === 0 ? -14 : 9 } };
   const posts = [
     { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
     { id: 2, title: "다크모드 말고 라이트모드도 있으면 좋겠어요", body: "밤에는 좋은데 낮에 잘 안 보여요", nickname: "준호", created_at: new Date(Date.now() - 86400e3).toISOString(), comment_cnt: 0, mine: false },
@@ -203,7 +206,7 @@ function demoGame() {
     async setBio() {}, async deleteAccount() {},
     async status() {
       return { tickets: 23, monsters: mons.length,
-        incoming: [{ id: 7, from: "민지", from_id: "f1", at: new Date().toISOString() }],
+        rating: 1562, incoming: [{ id: 7, from: "민지", from_rating: 1684, from_id: "f1", at: new Date().toISOString() }],
         outgoing: [{ id: 8, to: "준호", to_id: "f2", at: new Date().toISOString() }],
         results: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
     },
@@ -215,14 +218,14 @@ function demoGame() {
     async battle(id) { return battles[9]; },
     async ranking() {
       return [
-        { id: "f1", nickname: "민지", bio: "의대 가자", wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true },
-        { id: "me", nickname: "나", bio: "하루 6시간 목표!", wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true },
-        { id: "u9", nickname: "지섭", bio: "비스트 모드", wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true },
-        { id: "f2", nickname: "준호", bio: "", wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true },
-        { id: "u8", nickname: "세민", bio: "샤코샤코", wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
+        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true },
+        { id: "me", nickname: "나", bio: "하루 6시간 목표!", rating: 1562, wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true },
+        { id: "u9", nickname: "지섭", bio: "비스트 모드", rating: 1503, wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true },
+        { id: "f2", nickname: "준호", bio: "", rating: 1391, wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true },
+        { id: "u8", nickname: "세민", bio: "샤코샤코", rating: 1438, provisional: true, wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
       ];
     },
-    async recentBattles() { return [{ id: "f1", opponent: "민지", won: res.w === 0, at: new Date().toISOString(), battle_id: 9, mine: true }]; },
+    async recentBattles() { return [{ id: "f1", opponent: "민지", opp_rating: 1684, delta: res.w === 0 ? 14 : -9, won: res.w === 0, at: new Date().toISOString(), battle_id: 9, mine: true }]; },
     async friendRequest() { return "sent"; }, async respondFriend() {},
     async listPosts() { return posts; },
     async getPost(id) {
@@ -254,7 +257,7 @@ function todaySecOf(u, t = now()) {
   if (!u) return 0;
   let s = u.today_sec;
   const rs = runStartMs(u);
-  if (rs) s += Math.max(0, (t - Math.max(rs, dayStart(seoulDay(t)))) / 1000);
+  if (rs) s += Math.max(0, (t - Math.max(rs, dayStart(studyDay(t)))) / 1000);
   return s;
 }
 const dragonLevel = sec => Math.min(Math.floor(sec / STUDY_LEVEL_SEC), STUDY_MAX_LEVEL);
@@ -372,7 +375,7 @@ async function refreshSummary() {
   const rows = await api.summary();
   me = rows.find(r => r.is_me) || null;
   friends = rows.filter(r => !r.is_me);
-  summaryDay = seoulDay(now());
+  summaryDay = studyDay(now());
   summaryAt = Date.now();
   // 아직 서버에 못 보낸 집중깨기는 화면에 더해서 보여줌
   if (me && pendingBreaks) { me.today_cnt += pendingBreaks; me.total_cnt = +me.total_cnt + pendingBreaks; }
@@ -469,7 +472,7 @@ function tick() {
     const last = +localStorage.getItem("lastSeen") || 0;
     if (last && Date.now() - last > 60e3) checkLongGap(last);
     localStorage.setItem("lastSeen", Date.now());
-    if (seoulDay(t) !== summaryDay || Date.now() - summaryAt > REFRESH_MS) softRefresh();
+    if (studyDay(t) !== summaryDay || Date.now() - summaryAt > REFRESH_MS) softRefresh();
     if (Date.now() - statusAt > STATUS_MS) refreshStatus();
     render();
   }
@@ -547,7 +550,7 @@ $("endBtn").addEventListener("click", async () => {
   const sec = todaySecOf(me);
   openModal(`<div class="dlg">
     <h2>오늘의 기록</h2>
-    <p>${esc(seoulDay(now()))}<br>
+    <p>${esc(studyDay(now()))} (새벽 6시 기준)<br>
     공부시간: <b>${fmt(sec)}</b><br>
     집중깨기: <b>${me.today_cnt}회</b><br>
     공부몬 Lv.${dragonLevel(sec)} · 집중요괴 Lv.${demonLevel(+me.total_cnt)}</p>
@@ -634,7 +637,7 @@ async function loadYear(uid, y, force) {
 }
 
 function openRecords(owner) {
-  const today = seoulDay(now());
+  const today = studyDay(now());
   let year = +today.slice(0, 4), month = +today.slice(5, 7), mode = "month";
   const isMe = owner.isMe;
   const fr = isMe ? null : friends.find(f => f.id === owner.id);
@@ -766,7 +769,7 @@ function openFriends() {
     const card = document.createElement("div");
     card.className = "fcard";
     card.innerHTML = `<canvas></canvas><canvas></canvas>
-      <div><div class="fname">${esc(f.nickname)}</div><div class="sub small st"></div><div class="small lv"></div></div>`;
+      <div><div class="fname">${esc(f.nickname)}${ratingTag(f.rating, f.provisional)}</div><div class="sub small st"></div><div class="small lv"></div></div>`;
     list.appendChild(card);
     const [c1, c2] = card.querySelectorAll("canvas");
     const pd = new Pet(c1, "dragon"), pm = new Pet(c2, "demon");
@@ -792,7 +795,7 @@ window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); instal
 function openMenu() {
   openModal(`
     <h2>설정 및 설치</h2>
-    <p class="sub">${esc(me.nickname)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
+    <p class="sub">${esc(me.nickname)}${ratingTag(me.rating, me.provisional)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
     <div class="menu-list">
       <button class="btn indigo" id="mInstall">📲 앱으로 설치하기 (홈 화면 / 바탕화면)</button>
       <button class="btn gray" id="mGuide">📘 앱 사용법</button>
