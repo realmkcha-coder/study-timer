@@ -162,6 +162,16 @@ html, body { touch-action: manipulation; }
 .arena-top b { color: #ffd54f; }
 .quick { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #262833;
   border: 1px solid #3a3d4d; border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+.wallet { margin-top: 6px; display: flex; justify-content: center; align-items: center; gap: 8px; }
+.rtabs { margin: 12px 0 6px; }
+.reward-note { background: #262833; border-radius: 8px; padding: 8px 10px; }
+.wallet-big { display: flex; gap: 8px; margin-bottom: 12px; }
+.wallet-big > div { flex: 1; background: #262833; border-radius: 10px; padding: 10px 4px; text-align: center; font-size: 12px; color: #9aa0b4; }
+.wallet-big span { display: block; font-size: 26px; }
+.wallet-big b { display: block; font-size: 20px; color: #ffd54f; }
+.exrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #262833;
+  border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+.exrow .btn { white-space: nowrap; }
 .quick .btn { white-space: nowrap; flex-shrink: 0; }
 .quick.on { border-color: #ffd54f; background: #33301f; animation: qpulse 1.6s ease-in-out infinite; }
 @keyframes qpulse { 50% { box-shadow: 0 0 0 3px rgba(255, 213, 79, .25); } }

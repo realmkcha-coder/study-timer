@@ -20,6 +20,18 @@ const typeName = t => `${MON_TYPES[t]}`;
 // 닉네임 옆 레이팅 (판 수가 적으면 ? 표시, chess.com 처럼)
 const ratingTag = (r, prov) => r == null ? "" : `<span class="rating" title="레이팅">${r}${prov ? "?" : ""}</span>`;
 const deltaTag = d => d == null ? "" : `<span class="delta ${d >= 0 ? "up" : "down"}">${d >= 0 ? "+" : ""}${d}</span>`;
+// 배틀 보상 (서버 reward_battle 과 같은 계산): 이기면 4장 × 배율(0.5~3배, 최소 2장), 지면 1장(큰 업셋이면 2장) 차감
+const rewardMult = (myR, oppR) => Math.min(Math.max(Math.pow(10, (oppR - myR) / 800), 0.5), 3);
+function rewardInfo(myR, oppR) {
+  const m = rewardMult(myR ?? 1500, oppR ?? 1500);
+  return { mult: m, win: Math.max(Math.round(4 * m), 2), lose: rewardMult(oppR ?? 1500, myR ?? 1500) >= 1.5 ? 2 : 1 };
+}
+const rewardPreview = (myR, oppR) => {
+  const r = rewardInfo(myR, oppR);
+  const tag = r.mult >= 1.15 ? ` <b style="color:#ffd54f">언더독 ×${r.mult.toFixed(2)}</b>` : r.mult <= 0.87 ? ` <span class="sub">(강자 ×${r.mult.toFixed(2)})</span>` : "";
+  return `🎫 이기면 <b style="color:#69f0ae">+${r.win}장</b>${tag} · 지면 <b style="color:#ef9a9a">-${r.lose}장</b> <span class="sub small">(참가비 1장 별도)</span>`;
+};
+const rewardTag = n => n == null ? "" : `<span class="delta ${n >= 0 ? "up" : "down"}">🎫${n >= 0 ? "+" : ""}${n}</span>`;
 const strongVs = t => [...Array(18).keys()].filter(d => typeMult(t, d) === 4);
 const weakTo = t => [...Array(18).keys()].filter(a => typeMult(a, t) === 4);
 const modalOpen = () => !$("modal").classList.contains("hidden");
@@ -50,6 +62,8 @@ const GUIDE = [
   ["⚔️", "배틀", "<b>배틀 · 랭킹</b>에서 상대에게 도전 → 상대가 10분 안에 수락하면 서로 3마리씩 골라 자동 배틀! 둘 다 파이트권 1장을 써요. 도감에 3마리 이상 있어야 해요."],
   ["⚡", "빠른 배틀", "<b>배틀 · 랭킹</b>에서 빠른 배틀을 켜면, 켜 둔 사람끼리 레이팅이 비슷한 순서로 자동 매칭돼 바로 배틀이 시작돼요."],
   ["🔥", "상성", "타입 기술은 상성에 따라 2배·0.5배·0배. 도감의 <b>상성표</b>에서 확인하세요."],
+  ["🎫", "배틀 보상", "이기면 파이트권 +4장! 나보다 레이팅이 높은 상대를 이기면 <b>언더독 배율</b>로 최대 +12장. 지면 1~2장 차감."],
+  ["🏪", "교환소", "파이트권 10장 → 🌾 쌀 1개, 쌀 10개 → 🍚 햇반 1개. 햇반·쌀이 많을수록 <b>💰 부자 랭킹</b> 위로!"],
   ["🏆", "랭킹 · 친구", "모든 사용자의 전적이 랭킹에 나와요. 랭킹에서 바로 친구 신청, <b>👥 친구</b>에서 친구 코드로도 추가할 수 있어요."],
   ["📋", "게시판", "건의사항을 남겨 주세요. 신고가 5개 쌓인 글·댓글은 자동으로 삭제돼요."],
   ["📲", "설치", "오른쪽 위 <b>설정 및 설치</b> → 앱으로 설치하기. 아이폰은 Safari 공유 → <b>홈 화면에 추가</b>."],
@@ -78,7 +92,8 @@ async function refreshStatus() {
   try {
     api.advanceOverdue().catch(() => {});      // 고를 시간이 지난 내 배틀은 자동 진행
     if (quickWanted()) await quickCheck(await api.quickPoll());
-    const st = await api.status();
+    const [st, w] = await Promise.all([api.status(), api.wallet().catch(() => null)]);
+    if (w) { st.rice = w.rice; st.hetban = w.hetban; }
     gameStatus = st;
     statusFast = st.outgoing.length > 0 || (st.live || []).length > 0 || quickWanted();
     // 진행 중인 배틀 알림 (보고 있지 않을 때)
@@ -186,6 +201,7 @@ function showChallengePopup(c) {
   openModal(`<div class="dlg">
     <h2>⚔️ 배틀 신청!</h2>
     <p><b>${esc(c.from)}</b>${ratingTag(c.from_rating)}님이 배틀을 신청했어요.<br><span class="sub">10분 안에 수락하지 않으면 사라져요. 수락하면 양쪽 모두 파이트권 1장을 써요.</span></p>
+    <p class="small">${rewardPreview(me.rating, c.from_rating)}</p>
     <button class="btn crimson" id="pcOk">수락하고 3마리 고르기</button>
     <button class="btn gray" id="pcNo">거절</button>
     <button class="btn gray" data-close>나중에</button></div>`);
@@ -211,7 +227,7 @@ function showResultPopup(r) {
   openModal(`<div class="dlg">
     <h2>${done ? "⚔️ 배틀 결과가 나왔어요" : "배틀 신청 거절"}</h2>
     <p><b>${esc(r.vs)}</b>님이 ${done ? "도전을 수락했어요!" : "도전을 거절했어요. 파이트권은 쓰지 않았어요."}</p>
-    ${done && r.rating != null ? `<p>내 레이팅 <b>${r.rating}</b> ${deltaTag(r.delta)}</p>` : ""}
+    ${done && r.rating != null ? `<p>내 레이팅 <b>${r.rating}</b> ${deltaTag(r.delta)} ${rewardTag(r.reward)}</p>` : ""}
     ${done ? `<button class="btn crimson" id="rpView">배틀 보기</button>` : ""}
     <button class="btn gray" id="rpOk">${done ? "결과만 확인" : "확인"}</button></div>`);
   if (done) $("rpView").onclick = () => playBattle(r.id, r.vs);
@@ -368,7 +384,7 @@ function openCreate() {
 }
 
 // 배틀에 낼 3마리 고르기 (누른 순서 = 나가는 순서)
-async function pickTeam(title, onPick) {
+async function pickTeam(title, onPick, note = "") {
   const body = openModal(`<h2>${esc(title)}</h2><div class="empty">불러오는 중…</div>`);
   const mons = await loadDex(true).catch(() => []);
   if (!body.isConnected) return;
@@ -380,6 +396,7 @@ async function pickTeam(title, onPick) {
   }
   const sel = [];
   body.innerHTML = `<h2>${esc(title)}</h2>
+    ${note ? `<p class="small reward-note">${note}</p>` : ""}
     <p class="sub small">3마리를 고르세요. <b>1번으로 고른 몬스터가 먼저 나가요.</b> 쓰러지면 남은 몬스터 중에서 다음 몬스터를 직접 골라요.</p>
     <div class="dex" id="ptList"></div>
     <button class="btn crimson wide" id="ptGo" disabled style="margin-top:12px">이 3마리로 결정</button>`;
@@ -415,7 +432,7 @@ async function acceptChallenge(c) {
       refreshStatus();
       playBattle(id, c.from);
     } catch (err) { toast(errText(err)); }
-  });
+  }, rewardPreview(me.rating, c.from_rating));
 }
 
 async function challengeUser(u) {
@@ -430,7 +447,7 @@ async function challengeUser(u) {
       refreshStatus();
       openArena();
     } catch (err) { toast(errText(err)); }
-  });
+  }, rewardPreview(me.rating, u.rating));
 }
 
 async function sendFriendReq(u, btn) {
@@ -445,17 +462,23 @@ async function sendFriendReq(u, btn) {
 async function openArena() {
   const body = openModal(`<h2>⚔️ 배틀 · 랭킹</h2><div class="empty">불러오는 중…</div>`);
   let st, rank, mine;
-  try { [st, rank, mine] = await Promise.all([api.status(), api.ranking(), api.recentBattles(me.id)]); }
+  let w;
+  try { [st, rank, mine, w] = await Promise.all([api.status(), api.ranking(), api.recentBattles(me.id), api.wallet().catch(() => null)]); }
   catch (err) { body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2><div class="empty">${esc(errText(err))}</div>`; return; }
   if (!body.isConnected) return;
+  if (w) { st.rice = w.rice; st.hetban = w.hetban; }
   gameStatus = st; render();
   body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
     <div class="arena-top">🎫 파이트권 <b>${st.tickets}</b>장 · 📖 도감 <b>${st.monsters}</b>마리
+      ${w ? `<div class="wallet">🌾 쌀 <b>${w.rice}</b> · 🍚 햇반 <b>${w.hetban}</b>
+        <button class="btn teal sm" id="arEx">🏪 교환소</button></div>` : ""}
       ${st.monsters < 3 ? `<div class="hint">배틀하려면 도감에 3마리 이상 필요해요</div>` : ""}</div>
     <div id="qBox"></div>
     <div id="arIn"></div>
-    <h3 class="step">🏆 랭킹 <span class="sub small">이름을 누르면 프로필</span></h3>
+    <div class="tabs rtabs" id="arTabs"><button class="on" data-r="battle">🏆 배틀 랭킹</button><button data-r="rich">💰 부자 랭킹</button></div>
+    <div class="sub small" id="arRankHint" style="margin-bottom:6px">레이팅 순 · 이름을 누르면 프로필</div>
     <div class="rank" id="arRank"></div>
+    <div class="rank hidden" id="arRich"></div>
     <h3 class="step">📜 내 배틀 기록</h3>
     <div id="arMine"></div>`;
   renderQuickBox();
@@ -513,6 +536,71 @@ async function openArena() {
     rk.appendChild(d);
   });
   battleList($("arMine"), mine, me.nickname);
+  if ($("arEx")) $("arEx").onclick = openExchange;
+  // 배틀 랭킹 / 부자 랭킹 탭
+  let richLoaded = false;
+  $("arTabs").onclick = async e => {
+    const r = e.target.closest("[data-r]")?.dataset.r;
+    if (!r) return;
+    for (const b of $("arTabs").children) b.classList.toggle("on", b.dataset.r === r);
+    $("arRank").classList.toggle("hidden", r !== "battle");
+    $("arRich").classList.toggle("hidden", r !== "rich");
+    $("arRankHint").textContent = r === "battle" ? "레이팅 순 · 이름을 누르면 프로필"
+      : "재산 순 (햇반 1개 = 쌀 10개, 파이트권은 안 셈) · 이름을 누르면 프로필";
+    if (r === "rich" && !richLoaded) {
+      richLoaded = true;
+      const el = $("arRich");
+      el.innerHTML = `<div class="empty small">불러오는 중…</div>`;
+      try { renderRich(el, await api.richRanking()); }
+      catch (err) { richLoaded = false; el.innerHTML = `<div class="empty small">${esc(errText(err))}</div>`; }
+    }
+  };
+}
+
+function renderRich(el, rows) {
+  el.innerHTML = "";
+  rows.forEach((u, i) => {
+    const d = document.createElement("div");
+    d.className = "rrow" + (u.is_me ? " me" : "");
+    d.innerHTML = `<div class="rk">${["🥇", "🥈", "🥉"][i] || i + 1}</div>
+      <div class="rinfo"><div class="rname">${esc(u.nickname)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : presenceTag(u)}</div>
+        <div class="sub small">🍚 햇반 ${u.hetban} · 🌾 쌀 ${u.rice}</div></div>
+      <div class="rwl"><b>${Number(u.wealth).toLocaleString()}</b><div class="sub small">쌀 환산</div></div>`;
+    d.onclick = () => openProfile(u);
+    el.appendChild(d);
+  });
+}
+
+// 교환소: 파이트권 10장 → 쌀 1개, 쌀 10개 → 햇반 1개
+async function openExchange() {
+  const body = openModal(`<h2>🏪 교환소</h2><div class="empty">불러오는 중…</div>`);
+  let w;
+  try { w = await api.wallet(); } catch (err) { body.innerHTML = `<h2>🏪 교환소</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  const draw = () => {
+    const maxRice = Math.floor(Math.max(w.tickets, 0) / 10), maxHet = Math.floor(w.rice / 10);
+    body.innerHTML = `<h2>🏪 교환소</h2>
+      <div class="wallet-big"><div><span>🎫</span><b>${w.tickets}</b>파이트권</div><div><span>🌾</span><b>${w.rice}</b>쌀</div><div><span>🍚</span><b>${w.hetban}</b>햇반</div></div>
+      <div class="exrow"><div><b>🎫 파이트권 10장 → 🌾 쌀 1개</b><div class="sub small">지금 최대 ${maxRice}개</div></div>
+        <span><button class="btn teal sm" data-k="rice" data-n="1" ${maxRice < 1 ? "disabled" : ""}>1개</button><button class="btn gray sm" data-k="rice" data-n="${maxRice}" ${maxRice < 2 ? "disabled" : ""}>전부</button></span></div>
+      <div class="exrow"><div><b>🌾 쌀 10개 → 🍚 햇반 1개</b><div class="sub small">지금 최대 ${maxHet}개</div></div>
+        <span><button class="btn teal sm" data-k="hetban" data-n="1" ${maxHet < 1 ? "disabled" : ""}>1개</button><button class="btn gray sm" data-k="hetban" data-n="${maxHet}" ${maxHet < 2 ? "disabled" : ""}>전부</button></span></div>
+      <p class="sub small">⚠️ 바꾼 쌀·햇반은 다시 파이트권으로 되돌릴 수 없어요. 부자 랭킹은 햇반·쌀로만 매겨요 (햇반 1개 = 쌀 10개).</p>
+      <button class="btn gray wide" id="exBack">← 배틀 · 랭킹으로</button>`;
+    body.querySelectorAll("[data-k]").forEach(b => b.onclick = async () => {
+      const k = b.dataset.k, n = +b.dataset.n;
+      const what = k === "rice" ? `파이트권 ${n * 10}장을 쌀 ${n}개로` : `쌀 ${n * 10}개를 햇반 ${n}개로`;
+      if (!confirm(`${what} 바꿀까요? 되돌릴 수 없어요.`)) return;
+      try {
+        w = await api.exchange(k, n);
+        toast(k === "rice" ? `🌾 쌀 ${n}개를 받았어요!` : `🍚 햇반 ${n}개를 받았어요!`);
+        if (gameStatus) Object.assign(gameStatus, w);
+        render(); draw();
+      } catch (err) { toast(errText(err)); }
+    });
+    $("exBack").onclick = openArena;
+  };
+  draw();
 }
 
 function battleList(el, rows, myName) {
@@ -520,7 +608,7 @@ function battleList(el, rows, myName) {
   for (const b of rows) {
     const d = document.createElement("div"); d.className = "brow";
     d.innerHTML = `<span class="${b.won ? "win" : "lose"}">${b.won ? "승" : "패"}</span>
-      <span>vs <b>${esc(b.opponent)}</b>${ratingTag(b.opp_rating)} ${deltaTag(b.delta)} <span class="sub small">${ago(b.at)}</span></span>
+      <span>vs <b>${esc(b.opponent)}</b>${ratingTag(b.opp_rating)} ${deltaTag(b.delta)} ${rewardTag(b.reward)} <span class="sub small">${ago(b.at)}</span></span>
       ${b.mine ? `<button class="btn gray sm">다시 보기</button>` : ""}`;
     if (b.mine) d.querySelector("button").onclick = () => playBattle(b.battle_id, b.opponent);
     el.appendChild(d);
@@ -544,7 +632,8 @@ async function openProfile(u) {
     ${r.provisional ? `<p class="sub small" style="text-align:center">레이팅 뒤의 ?는 아직 판 수가 적어 정확하지 않다는 뜻이에요</p>` : ""}
     ${r.is_me ? "" : `<div class="row" style="margin:10px 0">
       <button class="btn crimson" id="pfCh" ${r.can_fight ? "" : "disabled"}>⚔️ 도전하기</button>
-      ${r.is_friend ? "" : `<button class="btn teal" id="pfFr" ${r.req_sent ? "disabled" : ""}>${r.req_sent ? "신청됨" : r.req_got ? "친구 수락" : "＋ 친구 신청"}</button>`}</div>`}
+      ${r.is_friend ? "" : `<button class="btn teal" id="pfFr" ${r.req_sent ? "disabled" : ""}>${r.req_sent ? "신청됨" : r.req_got ? "친구 수락" : "＋ 친구 신청"}</button>`}</div>
+      <p class="small" style="text-align:center">${rewardPreview(me.rating, r.rating)}</p>`}
     <h3 class="step">최근 배틀</h3><div id="pfList"></div>`;
   if (!r.is_me) {
     $("pfCh").onclick = () => challengeUser(r);
@@ -579,10 +668,10 @@ async function playBattle(id, oppName) {
     $("btSkip").onclick = () => closeModal();
     const tm = $("btTeams");
     tm.classList.remove("hidden");
-    const rt = [[b.a_rating, b.a_delta], [b.b_rating, b.b_delta]];
+    const rt = [[b.a_rating, b.a_delta, b.a_reward], [b.b_rating, b.b_delta, b.b_reward]];
     // 스탯은 내 몬스터만 (상대 스탯은 서버가 보내지 않음)
     tm.innerHTML = [0, 1].map(s => `<div><div class="sub small">${esc(names[s])}의 팀 ${b.winner === s ? "🏆" : ""}</div>
-      ${rt[s][0] != null ? `<div class="small">레이팅 ${rt[s][0]} ${deltaTag(rt[s][1])}</div>` : ""}
+      ${rt[s][0] != null ? `<div class="small">레이팅 ${rt[s][0]} ${deltaTag(rt[s][1])} ${s === mySide ? rewardTag(rt[s][2]) : ""}</div>` : ""}
       ${(s ? b.b_team : b.a_team).map(m => `<div class="tm">${typeBadge(m.type)} <b>${esc(m.name)}</b>
         ${m.atk != null ? `<span class="sub small">공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}</span>` : `<span class="sub small">스탯 비공개</span>`}</div>`).join("")}</div>`).join("");
     if (mySide !== null && navigator.vibrate) navigator.vibrate(b.winner === mySide ? [60, 40, 120] : 200);
@@ -776,6 +865,8 @@ function demoOpenGame(what) {
   if (what === "types") openCreate();
   if (what === "chart") openChart();
   if (what === "arena") openArena();
+  if (what === "rich") openArena().then(() => $("arTabs").children[1].click());
+  if (what === "exchange") openExchange();
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }
   if (what === "battle") playBattle(9, "민지");
   if (what === "live") playBattle(11, "민지");

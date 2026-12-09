@@ -117,6 +117,9 @@ function realApi() {
     chooseNext: (id, idx) => rpc("choose_next", { p_id: id, p_idx: idx }),
     advanceBattle: id => rpc("advance_battle", { p_id: id }),
     advanceOverdue: () => rpc("advance_overdue"),
+    exchange: (kind, n) => rpc("exchange", { p_kind: kind, p_n: n }),
+    wallet: () => rpc("my_wallet"),
+    richRanking: () => rpc("rich_ranking"),
     quickJoin: team => rpc("quick_join", { p_team: team }),
     quickPoll: () => rpc("quick_poll"),
     quickLeave: () => rpc("quick_leave"),
@@ -211,7 +214,7 @@ function demoGame() {
   ];
   const snap = m => ({ name: m.name, type: m.type, atk: m.atk, def: m.def, tec: m.tec, rage: m.rage });
   const res = simulateBattle(mons.slice(0, 3).map(snap), foe, 12345);
-  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe.map(m => ({ name: m.name, type: m.type })), winner: res.w, log: res.log, a_rating: 1562, a_delta: res.w === 0 ? 14 : -9, b_rating: 1684, b_delta: res.w === 0 ? -14 : 9 } };
+  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe.map(m => ({ name: m.name, type: m.type })), winner: res.w, log: res.log, a_rating: 1562, a_delta: res.w === 0 ? 14 : -9, a_reward: res.w === 0 ? 5 : -1, b_rating: 1684, b_delta: res.w === 0 ? -14 : 9 } };
   // 진행 중 배틀 (내가 다음 몬스터를 고를 차례가 되는 시드)
   const myTeam = [mons[0], mons[3], mons[4]].map(snap);
   let seed = 1, lst;
@@ -221,6 +224,7 @@ function demoGame() {
   const liveView = () => ({ ...live, log: [...live.log], wait: lst.wait, winner: lst.w, status: lst.w === null ? "live" : "done",
     deadline: new Date(Date.now() + 20e3).toISOString(), now: new Date().toISOString() });
   battles[11] = live;
+  const wal = { tickets: 23, rice: 4, hetban: 1 };
   const posts = [
     { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
     { id: 2, title: "다크모드 말고 라이트모드도 있으면 좋겠어요", body: "밤에는 좋은데 낮에 잘 안 보여요", nickname: "준호", created_at: new Date(Date.now() - 86400e3).toISOString(), comment_cnt: 0, mine: false },
@@ -230,7 +234,7 @@ function demoGame() {
     async ensureProfile() { return { id: "me", nickname: "나", bio: "하루 6시간 목표!" }; },
     async setBio() {}, async deleteAccount() {},
     async status() {
-      return { tickets: 23, monsters: mons.length,
+      return { tickets: wal.tickets, monsters: mons.length,
         rating: 1562, incoming: [{ id: 7, from: "민지", from_rating: 1684, from_id: "f1", at: new Date().toISOString() }],
         outgoing: [{ id: 8, to: "준호", to_id: "f2", at: new Date().toISOString() }],
         results: [], live: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
@@ -246,6 +250,20 @@ function demoGame() {
       while (lst.wait === 1) live.log.push(...battleChoose(lst, 1, battleAutoIdx(lst, myTeam, foe), myTeam, foe));
     },
     async advanceBattle() { return false; }, async advanceOverdue() { return 0; },
+    async exchange(kind, n) {
+      if (kind === "rice") { if (wal.tickets < n * 10) throw new Error("파이트권이 부족해요 (쌀 1개 = 파이트권 10장)"); wal.tickets -= n * 10; wal.rice += n; }
+      else { if (wal.rice < n * 10) throw new Error("쌀이 부족해요 (햇반 1개 = 쌀 10개)"); wal.rice -= n * 10; wal.hetban += n; }
+      return { ...wal };
+    },
+    async wallet() { return { ...wal }; },
+    async richRanking() {
+      return [
+        { id: "u9", nickname: "지섭", rating: 1503, rice: 3, hetban: 5, wealth: 53, last_seen: new Date(Date.now() - 3 * 3600e3).toISOString() },
+        { id: "f1", nickname: "민지", rating: 1684, rice: 12, hetban: 2, wealth: 32, online: true },
+        { id: "me", nickname: "나", rating: 1562, rice: wal.rice, hetban: wal.hetban, wealth: wal.hetban * 10 + wal.rice, is_me: true },
+        { id: "f2", nickname: "준호", rating: 1391, rice: 8, hetban: 0, wealth: 8, last_seen: new Date(Date.now() - 23 * 60e3).toISOString() },
+      ];
+    },
     async quickJoin() { return { on: true, since: new Date().toISOString(), waiting: 0 }; },
     async quickPoll() { return { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; },
     async quickLeave() {},
@@ -258,7 +276,7 @@ function demoGame() {
         { id: "u8", nickname: "세민", bio: "샤코샤코", rating: 1438, provisional: true, wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
       ];
     },
-    async recentBattles() { return [{ id: "f1", opponent: "민지", opp_rating: 1684, delta: res.w === 0 ? 14 : -9, won: res.w === 0, at: new Date().toISOString(), battle_id: 9, mine: true }]; },
+    async recentBattles() { return [{ id: "f1", opponent: "민지", opp_rating: 1684, delta: res.w === 0 ? 14 : -9, reward: res.w === 0 ? 5 : -1, won: res.w === 0, at: new Date().toISOString(), battle_id: 9, mine: true }]; },
     async friendRequest() { return "sent"; }, async respondFriend() {},
     async listPosts() { return posts; },
     async getPost(id) {
@@ -495,7 +513,8 @@ function render(first = false) {
   if (gameStatus) {
     const toNext = STUDY_LEVEL_SEC - Math.floor(sec) % STUDY_LEVEL_SEC;
     const brk = 100 - me.today_cnt % 100;
-    $("ticketLbl").innerHTML = `🎫 파이트권 <b>${gameStatus.tickets}</b>장
+    $("ticketLbl").innerHTML = `🎫 파이트권 <b>${gameStatus.tickets}</b>장${gameStatus.rice != null
+        ? ` · 🌾 쌀 <b>${gameStatus.rice}</b> · 🍚 햇반 <b>${gameStatus.hetban}</b>` : ""}
       <span class="sub small">· 공부 ${Math.ceil(toNext / 60)}분 더 → +10장 · 집중깨기 ${brk}회 더 → +1장</span>`
       + (quickWanted() ? `<div class="qline">⚡ 빠른 배틀 상대 찾는 중… <span class="sub small">앱을 켜 두세요</span></div>` : "");
   }
