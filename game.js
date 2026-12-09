@@ -564,7 +564,7 @@ async function pickTeam(title, onPick, note = "") {
   for (const m of mons) {
     const card = document.createElement("div");
     card.className = "mcard";
-    card.innerHTML = `<span class="pick hidden"></span><canvas></canvas><div class="mname">${esc(m.name)}</div>
+    card.innerHTML = `<span class="pick hidden"></span><canvas></canvas><div class="mname">${esc(m.name)}</div>${starTag(m.star)}
       <div class="mtype">${typeBadge(m.type)} ${esc(typeName(m.type))}</div>${statBars(m)}`;
     $("ptList").appendChild(card);
     monIcon(card.querySelector("canvas"), m.type);
@@ -877,7 +877,7 @@ async function playBattle(id, oppName) {
     // 스탯은 내 몬스터만 (상대 스탯은 서버가 보내지 않음)
     tm.innerHTML = [0, 1].map(s => `<div><div class="sub small">${esc(names[s])}의 팀 ${b.winner === s ? "🏆" : ""}</div>
       ${rt[s][0] != null ? `<div class="small">레이팅 ${rt[s][0]} ${deltaTag(rt[s][1])} ${s === mySide ? rewardTag(rt[s][2]) : ""}</div>` : ""}
-      ${(s ? b.b_team : b.a_team).map(m => `<div class="tm">${typeBadge(m.type)} <b>${esc(m.name)}</b>
+      ${(s ? b.b_team : b.a_team).map(m => `<div class="tm">${typeBadge(m.type)} <b>${esc(m.name)}</b> ${starTag(m.star)}
         ${m.atk != null ? `<span class="sub small">공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}</span>` : `<span class="sub small">스탯 비공개</span>`}</div>`).join("")}</div>`).join("");
     if (mySide !== null && navigator.vibrate) navigator.vibrate(b.winner === mySide ? [60, 40, 120] : 200);
     if (mySide === 0) api.markSeen(id).catch(() => {});
@@ -907,7 +907,7 @@ async function playBattle(id, oppName) {
       <div class="ch-list">${view.alive(mySide).map(k => {
         const m = team[k], mu = matchup(m.type, opp.type);
         return `<button class="ch-btn" data-k="${k}">${typeBadge(m.type, true)}
-          <span class="ch-name"><b>${esc(m.name)}</b><span class="sub small">${esc(MON_TYPES[m.type])}</span></span>
+          <span class="ch-name"><b>${esc(m.name)} ${starTag(m.star)}</b><span class="sub small">${esc(MON_TYPES[m.type])}</span></span>
           <span class="ch-mu ${mu.cls}"><b>${mu.label}</b><span>${mu.text}</span></span></button>`;
       }).join("")}</div>
       <p class="sub small">시간 안에 안 고르면 상성이 가장 좋은 몬스터가 자동으로 나가요</p>`;

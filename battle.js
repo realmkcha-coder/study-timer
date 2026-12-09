@@ -421,7 +421,13 @@ class BattleView {
       c.fillStyle = "#3a3d4d"; c.fillRect(bx + 8, by + 24, 140, 7);
       c.fillStyle = r > .5 ? "#66bb6a" : r > .2 ? "#ffca28" : "#ef5350"; c.fillRect(bx + 8, by + 24, 140 * r, 7);
       c.fillStyle = "#9aa0a6"; c.font = `10px ${FONT}`; c.textAlign = "left";
-      c.fillText(String(this.names[s]).slice(0, 10), bx + 8, by + 44);
+      const pn = String(this.names[s]).slice(0, 8);
+      c.fillText(pn, bx + 8, by + 44);
+      // 강화 별 (몇 성인지)
+      const st = m.star || 1;
+      c.fillStyle = ["#9aa0b4", "#9aa0b4", "#81d4fa", "#b39ddb", "#ffb74d", "#ffd54f"][st];
+      c.font = `bold 10px ${FONT}`;
+      c.fillText(`${st}성★`, bx + 12 + c.measureText(pn).width, by + 44);
       for (let k = 0; k < 3; k++) {
         const dead = this.hp[s][k] === 0;
         c.fillStyle = dead ? "#555" : TYPE_COLOR[this.teams[s][k].type];

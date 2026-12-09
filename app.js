@@ -219,15 +219,15 @@ function demoGame() {
     { name: "와인킹", type: 12, atk: 250, def: 400, tec: 150, rage: 200 },
     { name: "빡준", type: 16, atk: 450, def: 150, tec: 200, rage: 200 },
   ];
-  const snap = m => ({ name: m.name, type: m.type, atk: m.atk, def: m.def, tec: m.tec, rage: m.rage });
+  const snap = m => ({ name: m.name, type: m.type, star: m.star || 1, atk: m.atk, def: m.def, tec: m.tec, rage: m.rage });
   const res = simulateBattle(mons.slice(0, 3).map(snap), foe, 12345);
-  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe.map(m => ({ name: m.name, type: m.type })), winner: res.w, log: res.log, a_rating: 1562, a_delta: res.w === 0 ? 14 : -9, a_reward: res.w === 0 ? 5 : -1, b_rating: 1684, b_delta: res.w === 0 ? -14 : 9 } };
+  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe.map((m, i) => ({ name: m.name, type: m.type, star: [4, 2, 1][i] })), winner: res.w, log: res.log, a_rating: 1562, a_delta: res.w === 0 ? 14 : -9, a_reward: res.w === 0 ? 5 : -1, b_rating: 1684, b_delta: res.w === 0 ? -14 : 9 } };
   // 진행 중 배틀 (내가 다음 몬스터를 고를 차례가 되는 시드)
   const myTeam = [mons[0], mons[3], mons[4]].map(snap);
   let seed = 1, lst;
   for (; ; seed++) { lst = battleNew(myTeam, foe, seed); battleStep(lst, myTeam, foe); if (lst.wait === 0) break; }
   lst = battleNew(myTeam, foe, seed);
-  const live = { id: 11, a: "me", b: "f1", status: "live", a_team: myTeam, b_team: foe.map(m => ({ name: m.name, type: m.type })), log: battleStep(lst, myTeam, foe) };
+  const live = { id: 11, a: "me", b: "f1", status: "live", a_team: myTeam, b_team: foe.map((m, i) => ({ name: m.name, type: m.type, star: [4, 2, 1][i] })), log: battleStep(lst, myTeam, foe) };
   const liveView = () => ({ ...live, log: [...live.log], wait: lst.wait, winner: lst.w, status: lst.w === null ? "live" : "done",
     deadline: new Date(Date.now() + 20e3).toISOString(), now: new Date().toISOString() });
   battles[11] = live;
