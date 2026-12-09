@@ -1,0 +1,569 @@
+// 도감 · 배틀 · 랭킹 · 게시판 · 공지 (app.js 다음에 로드)
+"use strict";
+
+let gameStatus = null;     // my_status 결과
+let statusAt = 0;
+let statusBusy = false;
+const MAX_MONSTERS = 50;
+const ago = iso => {
+  const s = Math.max(0, (now() - Date.parse(iso)) / 1000);
+  if (s < 60) return "방금";
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}일 전`;
+  return seoulDay(Date.parse(iso));
+};
+const typeName = t => `${MON_TYPES[t]}`;
+const strongVs = t => [...Array(18).keys()].filter(d => typeMult(t, d) === 4);
+const weakTo = t => [...Array(18).keys()].filter(a => typeMult(a, t) === 4);
+const modalOpen = () => !$("modal").classList.contains("hidden");
+
+// ---------- 공지 배너 / 패치노트 ----------
+function renderNotice() {
+  const n = PATCH_NOTES[0];
+  const isNew = localStorage.getItem("notesSeen") !== n.ver;
+  $("notice").innerHTML = `<span class="nt-tag">📢 ${esc(n.ver)} 업데이트</span>
+    <span class="nt-txt">${esc(n.title)}</span>${isNew ? '<span class="new">NEW</span>' : ""}<span class="nt-more">›</span>`;
+}
+function openNotes() {
+  localStorage.setItem("notesSeen", PATCH_NOTES[0].ver);
+  renderNotice();
+  openModal(`<h2>📢 패치노트</h2>
+    ${PATCH_NOTES.map(n => `<div class="note">
+      <div class="note-h"><b>${esc(n.ver)}</b> · ${esc(n.title)} <span class="sub small">${esc(n.date)}</span></div>
+      <ul>${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")}`);
+}
+
+// ---------- 상태 확인 (배틀 신청 알림) ----------
+async function refreshStatus() {
+  if (statusBusy || !me) return;
+  statusBusy = true; statusAt = Date.now();
+  try {
+    const st = await api.status();
+    gameStatus = st;
+    const badge = st.incoming.length + st.friend_reqs.length;
+    $("arenaBadge").textContent = badge;
+    $("arenaBadge").classList.toggle("hidden", !badge);
+    // 새 배틀 신청 → 알림
+    const seen = new Set(JSON.parse(sessionStorage.getItem("seenIncoming") || "[]"));
+    const fresh = st.incoming.filter(c => !seen.has(c.id));
+    for (const c of fresh) seen.add(c.id);
+    sessionStorage.setItem("seenIncoming", JSON.stringify([...seen]));
+    if (fresh.length) {
+      if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+      if (!modalOpen()) showChallengePopup(fresh[0]);
+      else toast(`⚔️ ${fresh[0].from}님이 배틀을 신청했어요!`, 4000);
+    }
+    // 내가 보낸 도전의 결과
+    if (st.results.length && !modalOpen()) showResultPopup(st.results[0]);
+    render();
+  } catch { /* 다음에 다시 */ }
+  statusBusy = false;
+}
+
+function showChallengePopup(c) {
+  openModal(`<div class="dlg">
+    <h2>⚔️ 배틀 신청!</h2>
+    <p><b>${esc(c.from)}</b>님이 배틀을 신청했어요.<br><span class="sub">10분 안에 수락하지 않으면 사라져요. 수락하면 양쪽 모두 파이트권 1장을 써요.</span></p>
+    <button class="btn crimson" id="pcOk">수락하고 3마리 고르기</button>
+    <button class="btn gray" id="pcNo">거절</button>
+    <button class="btn gray" data-close>나중에</button></div>`);
+  $("pcOk").onclick = () => acceptChallenge(c);
+  $("pcNo").onclick = async () => {
+    try { await api.respond(c.id, false); toast("거절했어요"); closeModal(); refreshStatus(); }
+    catch (err) { toast(errText(err)); }
+  };
+}
+
+function showResultPopup(r) {
+  const done = r.status === "done";
+  openModal(`<div class="dlg">
+    <h2>${done ? "⚔️ 배틀 결과가 나왔어요" : "배틀 신청 거절"}</h2>
+    <p><b>${esc(r.vs)}</b>님이 ${done ? "도전을 수락했어요!" : "도전을 거절했어요. 파이트권은 쓰지 않았어요."}</p>
+    ${done ? `<button class="btn crimson" id="rpView">배틀 보기</button>` : ""}
+    <button class="btn gray" id="rpOk">${done ? "결과만 확인" : "확인"}</button></div>`);
+  const seen = () => api.markSeen(r.id).catch(() => {});
+  if (done) $("rpView").onclick = () => { seen(); playBattle(r.id, r.vs); };
+  $("rpOk").onclick = async () => {
+    await seen();
+    if (done) toast(r.won ? `🎉 ${r.vs}님에게 이겼어요!` : `😢 ${r.vs}님에게 졌어요`, 3500);
+    closeModal(); refreshStatus();
+  };
+}
+
+// ---------- 도감 ----------
+let dexCache = null;
+async function loadDex(force) {
+  if (!dexCache || force) dexCache = await api.monsters();
+  return dexCache;
+}
+
+function statBars(m) {
+  return `<div class="sbars">${STAT_NAMES.map(([k, n, c]) =>
+    `<div class="sbar"><span>${n}</span><i><b style="width:${m[k] / 10}%;background:${c}"></b></i><em>${m[k]}</em></div>`).join("")}</div>`;
+}
+
+async function openDex() {
+  const body = openModal(`<h2>📖 내 도감</h2><div class="empty">불러오는 중…</div>`);
+  let mons;
+  try { mons = await loadDex(true); } catch (err) { body.innerHTML = `<h2>📖 내 도감</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  body.innerHTML = `<h2>📖 내 도감 <span class="sub">${mons.length}/${MAX_MONSTERS}</span></h2>
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn purple" id="dxNew" ${mons.length >= MAX_MONSTERS ? "disabled" : ""}>＋ 새 몬스터 만들기</button>
+      <button class="btn gray" id="dxChart">상성표</button>
+    </div>
+    ${mons.length < 3 ? `<p class="hint">배틀하려면 몬스터가 3마리 이상 있어야 해요.</p>` : ""}
+    <div class="dex" id="dxList"></div>`;
+  $("dxNew").onclick = () => openCreate();
+  $("dxChart").onclick = () => openChart(openDex);
+  const list = $("dxList");
+  if (!mons.length) list.innerHTML = `<div class="empty">아직 몬스터가 없어요.<br>첫 몬스터를 만들어 보세요!</div>`;
+  for (const m of mons) {
+    const card = document.createElement("div");
+    card.className = "mcard";
+    card.innerHTML = `<canvas></canvas><div class="mname">${esc(m.name)}</div>
+      <div class="mtype">${typeBadge(m.type)} ${esc(typeName(m.type))}</div>${statBars(m)}`;
+    list.appendChild(card);
+    monIcon(card.querySelector("canvas"), m.type);
+    card.onclick = () => openMonster(m);
+  }
+}
+
+function typeLine(label, arr) {
+  return `<div class="tline"><span class="sub small">${label}</span> ${arr.length
+    ? arr.map(t => `<span class="tchip">${typeBadge(t)}${esc(MON_TYPES[t])}</span>`).join("") : "<span class='sub small'>없음</span>"}</div>`;
+}
+
+function openMonster(m) {
+  openModal(`<h2>${esc(m.name)}</h2>
+    <canvas class="mon-big" id="mbCv"></canvas>
+    <div class="mtype center-t">${typeBadge(m.type, true)} <b>${esc(MON_TYPES[m.type])}</b> <span class="sub">(${TYPE_KIND[m.type]} 타입)</span></div>
+    ${statBars(m)}
+    ${typeLine("내 기술이 잘 통함 →", strongVs(m.type))}
+    ${typeLine("이 타입에게 약함 ←", weakTo(m.type))}
+    <div class="row" style="margin-top:14px">
+      <button class="btn gray" id="mbBack">도감으로</button>
+      <button class="btn red" id="mbDel">놓아주기(삭제)</button>
+    </div>`);
+  monIcon($("mbCv"), m.type);
+  $("mbBack").onclick = () => openDex();
+  $("mbDel").onclick = async () => {
+    if (!confirm(`${m.name}을(를) 도감에서 삭제할까요? (지난 배틀 기록은 남아요)`)) return;
+    try { await api.deleteMonster(m.id); dexCache = null; toast("삭제했어요"); openDex(); refreshStatus(); }
+    catch (err) { toast(errText(err)); }
+  };
+}
+
+function openChart(back) {
+  openModal(`<h2>상성표</h2>
+    <p class="sub small">타입 기술과 폭주기에만 상성이 적용돼요. 2배 = 효과가 굉장함, 0.5배 = 별로, 0배 = 효과 없음</p>
+    <div class="chart-list">${MON_TYPES.map((n, t) => {
+      const half = [...Array(18).keys()].filter(d => typeMult(t, d) === 1);
+      const zero = [...Array(18).keys()].filter(d => typeMult(t, d) === 0);
+      return `<div class="crow"><div class="cname">${typeBadge(t)} <b>${esc(n)}</b> <span class="sub small">${TYPE_KIND[t]}</span></div>
+        <div class="small">⚔️ 2배: ${strongVs(t).map(d => esc(MON_TYPES[d])).join(", ") || "-"}</div>
+        <div class="small sub">0.5배: ${half.map(d => esc(MON_TYPES[d])).join(", ") || "-"}${zero.length ? ` · 0배: ${zero.map(d => esc(MON_TYPES[d])).join(", ")}` : ""}</div>
+        <div class="small" style="color:#ef9a9a">🛡 약점: ${weakTo(t).map(a => esc(MON_TYPES[a])).join(", ") || "-"}</div></div>`;
+    }).join("")}</div>
+    ${back ? `<button class="btn gray wide" id="chBack" style="margin-top:12px">돌아가기</button>` : ""}`);
+  if (back) $("chBack").onclick = back;
+}
+
+function openCreate() {
+  const st = { type: null, atk: 250, def: 250, tec: 250, rage: 250 };
+  openModal(`<h2>새 몬스터 만들기</h2>
+    <h3 class="step">1. 타입(학과) 고르기</h3>
+    <div class="tgrid" id="crTypes">${MON_TYPES.map((n, t) =>
+      `<button class="tbtn" data-t="${t}" style="--tc:${TYPE_COLOR[t]}">${typeBadge(t)}<span>${esc(n)}</span><em>${TYPE_KIND[t]}</em></button>`).join("")}</div>
+    <div id="crInfo" class="crinfo sub small">타입을 고르면 상성이 보여요</div>
+    <h3 class="step">2. 스탯 배분 <span class="sub small">(합계 1000)</span></h3>
+    <canvas class="mon-big" id="crCv"></canvas>
+    <div id="crStats"></div>
+    <div class="left" id="crLeft"></div>
+    <div class="row" style="margin:6px 0 4px">
+      <button class="btn gray sm" id="crEven">250씩 균형</button>
+      <button class="btn gray sm" id="crZero">모두 0으로</button>
+    </div>
+    <p class="sub small stat-help">공격: 모든 공격의 데미지 · 방어: 받는 데미지 감소 · 기술: 타입 기술 위력(상성 적용) · 폭주: 행동 속도(더 자주 공격)</p>
+    <h3 class="step">3. 이름 짓기</h3>
+    <input class="field" id="crName" maxlength="12" placeholder="몬스터 이름 (12자까지)">
+    <button class="btn purple wide" id="crGo" style="margin-top:8px">도감에 등록</button>
+    <button class="btn gray wide" id="crBack" style="margin-top:8px">취소</button>`);
+  const cv = $("crCv");
+  cv.classList.add("hidden");
+  const stats = $("crStats");
+  stats.innerHTML = STAT_NAMES.map(([k, n, c]) => `<div class="srow">
+    <span style="color:${c}">${n}</span>
+    <input type="range" min="0" max="1000" step="10" data-k="${k}" style="accent-color:${c}">
+    <input type="number" min="0" max="1000" step="10" class="snum" data-k="${k}"></div>`).join("");
+  const sum = () => st.atk + st.def + st.tec + st.rage;
+  const sync = () => {
+    for (const el of stats.querySelectorAll("input")) el.value = st[el.dataset.k];
+    const left = 1000 - sum();
+    $("crLeft").innerHTML = left === 0 ? `<span style="color:#81c784">✔ 1000포인트 배분 완료</span>`
+      : `남은 포인트 <b style="color:#ffb74d">${left}</b>`;
+    $("crGo").disabled = !(st.type !== null && left === 0 && $("crName").value.trim());
+  };
+  stats.addEventListener("input", e => {
+    const k = e.target.dataset.k; if (!k) return;
+    let v = Math.max(0, Math.min(1000, Math.round(+e.target.value || 0)));
+    v = Math.min(v, st[k] + (1000 - sum()));          // 남은 포인트를 넘지 않게
+    st[k] = v; sync();
+  });
+  $("crTypes").addEventListener("click", e => {
+    const b = e.target.closest(".tbtn"); if (!b) return;
+    st.type = +b.dataset.t;
+    for (const x of $("crTypes").children) x.classList.toggle("on", x === b);
+    $("crInfo").innerHTML = `<b>${esc(MON_TYPES[st.type])}</b> (${TYPE_KIND[st.type]})` +
+      typeLine("잘 통함 →", strongVs(st.type)) + typeLine("약함 ←", weakTo(st.type));
+    cv.classList.remove("hidden");
+    monIcon(cv, st.type);
+    sync();
+  });
+  $("crEven").onclick = () => { Object.assign(st, { atk: 250, def: 250, tec: 250, rage: 250 }); sync(); };
+  $("crZero").onclick = () => { Object.assign(st, { atk: 0, def: 0, tec: 0, rage: 0 }); sync(); };
+  $("crName").addEventListener("input", sync);
+  $("crBack").onclick = () => openDex();
+  $("crGo").onclick = async () => {
+    $("crGo").disabled = true;
+    try {
+      await api.createMonster({ ...st, name: $("crName").value.trim() });
+      dexCache = null;
+      toast("도감에 등록했어요!");
+      openDex(); refreshStatus();
+    } catch (err) { toast(errText(err)); sync(); }
+  };
+  sync();
+}
+
+// 배틀에 낼 3마리 고르기 (누른 순서 = 나가는 순서)
+async function pickTeam(title, onPick) {
+  const body = openModal(`<h2>${esc(title)}</h2><div class="empty">불러오는 중…</div>`);
+  const mons = await loadDex(true).catch(() => []);
+  if (!body.isConnected) return;
+  if (mons.length < 3) {
+    body.innerHTML = `<h2>${esc(title)}</h2><div class="empty">도감에 몬스터가 3마리 이상 있어야 배틀할 수 있어요.<br>(지금 ${mons.length}마리)</div>
+      <button class="btn purple wide" id="ptNew">몬스터 만들러 가기</button>`;
+    $("ptNew").onclick = () => openCreate();
+    return;
+  }
+  const sel = [];
+  body.innerHTML = `<h2>${esc(title)}</h2>
+    <p class="sub small">3마리를 순서대로 누르세요. 누른 순서대로 배틀에 나가요.</p>
+    <div class="dex" id="ptList"></div>
+    <button class="btn crimson wide" id="ptGo" disabled style="margin-top:12px">이 3마리로 결정</button>`;
+  const cards = [];
+  for (const m of mons) {
+    const card = document.createElement("div");
+    card.className = "mcard";
+    card.innerHTML = `<span class="pick hidden"></span><canvas></canvas><div class="mname">${esc(m.name)}</div>
+      <div class="mtype">${typeBadge(m.type)} ${esc(typeName(m.type))}</div>${statBars(m)}`;
+    $("ptList").appendChild(card);
+    monIcon(card.querySelector("canvas"), m.type);
+    cards.push([m, card]);
+    card.onclick = () => {
+      const i = sel.indexOf(m.id);
+      if (i >= 0) sel.splice(i, 1); else if (sel.length < 3) sel.push(m.id);
+      for (const [mm, cc] of cards) {
+        const k = sel.indexOf(mm.id);
+        cc.classList.toggle("on", k >= 0);
+        const p = cc.querySelector(".pick");
+        p.classList.toggle("hidden", k < 0); p.textContent = k + 1;
+      }
+      $("ptGo").disabled = sel.length !== 3;
+    };
+  }
+  $("ptGo").onclick = async () => { $("ptGo").disabled = true; await onPick([...sel]); if ($("ptGo")) $("ptGo").disabled = false; };
+}
+
+// ---------- 배틀 · 랭킹 ----------
+async function acceptChallenge(c) {
+  pickTeam(`${c.from}님과 배틀! 내 3마리 고르기`, async team => {
+    try {
+      const id = await api.respond(c.id, true, team);
+      refreshStatus();
+      playBattle(id, c.from);
+    } catch (err) { toast(errText(err)); }
+  });
+}
+
+async function challengeUser(u) {
+  if (u.is_me) return;
+  if (gameStatus && gameStatus.tickets < 1) { toast("파이트권이 없어요. 공부하거나 집중깨기로 모아 보세요"); return; }
+  if (u.can_fight === false) { toast(`${u.nickname}님은 파이트권이 없어서 도전할 수 없어요`); return; }
+  if (u.monsters !== undefined && u.monsters < 3) { toast(`${u.nickname}님 도감에 몬스터가 3마리 미만이에요`); return; }
+  pickTeam(`${u.nickname}님에게 도전! 내 3마리 고르기`, async team => {
+    try {
+      await api.challenge(u.id, team);
+      toast(`도전장을 보냈어요! ${u.nickname}님이 10분 안에 수락하면 배틀이 시작돼요`, 4000);
+      refreshStatus();
+      openArena();
+    } catch (err) { toast(errText(err)); }
+  });
+}
+
+async function sendFriendReq(u, btn) {
+  try {
+    const r = await api.friendRequest(u.id);
+    toast(r === "friends" ? `${u.nickname}님과 친구가 됐어요!` : r === "already" ? "이미 친구예요" : "친구 신청을 보냈어요");
+    if (btn) { btn.textContent = r === "sent" ? "신청됨" : "친구"; btn.disabled = true; }
+    if (r === "friends") refreshSummary().catch(() => {});
+  } catch (err) { toast(errText(err)); }
+}
+
+async function openArena() {
+  const body = openModal(`<h2>⚔️ 배틀 · 랭킹</h2><div class="empty">불러오는 중…</div>`);
+  let st, rank, mine;
+  try { [st, rank, mine] = await Promise.all([api.status(), api.ranking(), api.recentBattles(me.id)]); }
+  catch (err) { body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  gameStatus = st; render();
+  body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
+    <div class="arena-top">🎫 파이트권 <b>${st.tickets}</b>장 · 📖 도감 <b>${st.monsters}</b>마리
+      ${st.monsters < 3 ? `<div class="hint">배틀하려면 도감에 3마리 이상 필요해요</div>` : ""}</div>
+    <div id="arIn"></div>
+    <h3 class="step">🏆 랭킹 <span class="sub small">이름을 누르면 프로필</span></h3>
+    <div class="rank" id="arRank"></div>
+    <h3 class="step">📜 내 배틀 기록</h3>
+    <div id="arMine"></div>`;
+  // 받은 신청 / 보낸 신청 / 친구 신청
+  const inbox = $("arIn");
+  for (const c of st.incoming) {
+    const d = document.createElement("div"); d.className = "inbox";
+    d.innerHTML = `<span>⚔️ <b>${esc(c.from)}</b>님의 도전! <span class="sub small">${ago(c.at)}</span></span>
+      <span><button class="btn crimson sm">수락</button><button class="btn gray sm">거절</button></span>`;
+    const [ok, no] = d.querySelectorAll("button");
+    ok.onclick = () => acceptChallenge(c);
+    no.onclick = async () => { try { await api.respond(c.id, false); toast("거절했어요"); openArena(); refreshStatus(); } catch (err) { toast(errText(err)); } };
+    inbox.appendChild(d);
+  }
+  for (const c of st.outgoing) {
+    const d = document.createElement("div"); d.className = "inbox";
+    d.innerHTML = `<span>⏳ <b>${esc(c.to)}</b>님의 수락 기다리는 중 <span class="sub small">${ago(c.at)}</span></span>
+      <span><button class="btn gray sm">취소</button></span>`;
+    d.querySelector("button").onclick = async () => { try { await api.cancelChallenge(c.id); toast("도전을 취소했어요"); openArena(); } catch (err) { toast(errText(err)); } };
+    inbox.appendChild(d);
+  }
+  for (const f of st.friend_reqs) {
+    const d = document.createElement("div"); d.className = "inbox";
+    d.innerHTML = `<span>👥 <b>${esc(f.nickname)}</b>님의 친구 신청</span>
+      <span><button class="btn teal sm">수락</button><button class="btn gray sm">거절</button></span>`;
+    const [ok, no] = d.querySelectorAll("button");
+    const answer = async yes => {
+      try { await api.respondFriend(f.id, yes); toast(yes ? `${f.nickname}님과 친구가 됐어요!` : "거절했어요"); await refreshSummary(); openArena(); refreshStatus(); }
+      catch (err) { toast(errText(err)); }
+    };
+    ok.onclick = () => answer(true); no.onclick = () => answer(false);
+    inbox.appendChild(d);
+  }
+  // 랭킹
+  const rk = $("arRank");
+  rank.forEach((u, i) => {
+    const d = document.createElement("div");
+    d.className = "rrow" + (u.is_me ? " me" : "");
+    const medal = ["🥇", "🥈", "🥉"][i] || `${i + 1}`;
+    const fbtn = u.is_me ? "" : u.is_friend ? `<span class="tag">친구</span>`
+      : u.req_got ? `<button class="btn teal sm" data-a="acc">친구 수락</button>`
+      : u.req_sent ? `<span class="tag">신청됨</span>` : `<button class="btn gray sm" data-a="fr">＋친구</button>`;
+    d.innerHTML = `<div class="rk">${medal}</div>
+      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${u.is_me ? " (나)" : ""}</div>
+        <div class="sub small">${esc(u.bio || "")}</div></div>
+      <div class="rwl"><b>${u.wins}</b>승 ${u.losses}패</div>
+      <div class="ract">${u.is_me ? "" : `<button class="btn crimson sm" data-a="ch" ${u.can_fight ? "" : "disabled title='파이트권 없음'"}>⚔️</button>`}${fbtn}</div>`;
+    d.onclick = e => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "ch") challengeUser(u);
+      else if (a === "fr") sendFriendReq(u, e.target);
+      else if (a === "acc") api.respondFriend(u.id, true).then(() => { toast(`${u.nickname}님과 친구가 됐어요!`); refreshSummary(); openArena(); refreshStatus(); }, err => toast(errText(err)));
+      else openProfile(u);
+    };
+    rk.appendChild(d);
+  });
+  battleList($("arMine"), mine, me.nickname);
+}
+
+function battleList(el, rows, myName) {
+  if (!rows.length) { el.innerHTML = `<div class="empty small">아직 배틀 기록이 없어요</div>`; return; }
+  for (const b of rows) {
+    const d = document.createElement("div"); d.className = "brow";
+    d.innerHTML = `<span class="${b.won ? "win" : "lose"}">${b.won ? "승" : "패"}</span>
+      <span>vs <b>${esc(b.opponent)}</b> <span class="sub small">${ago(b.at)}</span></span>
+      ${b.mine ? `<button class="btn gray sm">다시 보기</button>` : ""}`;
+    if (b.mine) d.querySelector("button").onclick = () => playBattle(b.battle_id, b.opponent);
+    el.appendChild(d);
+  }
+}
+
+async function openProfile(u) {
+  const body = openModal(`<h2>👤 ${esc(u.nickname)}</h2><div class="empty">불러오는 중…</div>`);
+  let rows, rank;
+  try { [rows, rank] = await Promise.all([api.recentBattles(u.id), api.ranking()]); }
+  catch (err) { body.innerHTML = `<h2>👤 ${esc(u.nickname)}</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  const r = rank.find(x => x.id === u.id) || u;
+  const pos = rank.findIndex(x => x.id === u.id) + 1;
+  const total = (+r.wins || 0) + (+r.losses || 0);
+  body.innerHTML = `<h2>👤 ${esc(r.nickname)}</h2>
+    <div class="pf-bio">${esc(r.bio || "자기소개가 없어요")}</div>
+    <div class="pf-stat"><div><b>${r.wins || 0}</b><span>승</span></div><div><b>${r.losses || 0}</b><span>패</span></div>
+      <div><b>${total ? Math.round(r.wins / total * 100) : 0}%</b><span>승률</span></div><div><b>${pos || "-"}</b><span>랭킹</span></div></div>
+    ${r.is_me ? "" : `<div class="row" style="margin:10px 0">
+      <button class="btn crimson" id="pfCh" ${r.can_fight ? "" : "disabled"}>⚔️ 도전하기</button>
+      ${r.is_friend ? "" : `<button class="btn teal" id="pfFr" ${r.req_sent ? "disabled" : ""}>${r.req_sent ? "신청됨" : r.req_got ? "친구 수락" : "＋ 친구 신청"}</button>`}</div>`}
+    <h3 class="step">최근 배틀</h3><div id="pfList"></div>`;
+  if (!r.is_me) {
+    $("pfCh").onclick = () => challengeUser(r);
+    if ($("pfFr")) $("pfFr").onclick = e => r.req_got
+      ? api.respondFriend(r.id, true).then(() => { toast("친구가 됐어요!"); refreshSummary(); openProfile(r); }, err => toast(errText(err)))
+      : sendFriendReq(r, e.target);
+  }
+  battleList($("pfList"), rows, r.nickname);
+}
+
+async function playBattle(id, oppName) {
+  const body = openModal(`<h2>⚔️ 배틀</h2><div class="empty">불러오는 중…</div>`);
+  let b;
+  try { b = await api.battle(id); } catch (err) { body.innerHTML = `<div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  const iAmA = b.a === me.id;
+  const names = iAmA ? [me.nickname, oppName] : [oppName, me.nickname];
+  const mySide = b.a === me.id ? 0 : b.b === me.id ? 1 : null;
+  body.innerHTML = `<h2>⚔️ ${esc(names[0])} vs ${esc(names[1])}</h2>
+    <canvas class="arena" id="btCv"></canvas>
+    <div class="bmsg" id="btMsg"></div>
+    <div class="row"><button class="btn gray" id="btFast">⏩ 2배속</button><button class="btn gray" id="btSkip">결과 바로 보기</button></div>
+    <div id="btTeams" class="bteams hidden"></div>`;
+  const view = new BattleView($("btCv"), $("btMsg"), [b.a_team, b.b_team], names, b.log.map(e => ({ ...e })), b.winner, mySide, () => {
+    $("btFast").classList.add("hidden");
+    $("btSkip").textContent = "닫기";
+    $("btSkip").onclick = () => closeModal();
+    const tm = $("btTeams");
+    tm.classList.remove("hidden");
+    tm.innerHTML = [0, 1].map(s => `<div><div class="sub small">${esc(names[s])}의 팀 ${b.winner === s ? "🏆" : ""}</div>
+      ${(s ? b.b_team : b.a_team).map(m => `<div class="tm">${typeBadge(m.type)} <b>${esc(m.name)}</b>
+        <span class="sub small">공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}</span></div>`).join("")}</div>`).join("");
+    if (mySide !== null) { if (navigator.vibrate) navigator.vibrate(b.winner === mySide ? [60, 40, 120] : 200); }
+  });
+  $("btFast").onclick = () => { view.speed = view.speed === 1 ? 2 : view.speed === 2 ? 4 : 1; $("btFast").textContent = `⏩ ${view.speed === 1 ? 2 : view.speed * 2}배속`; toast(`${view.speed}배속`); };
+  $("btSkip").onclick = () => view.skip();
+}
+
+// ---------- 게시판 ----------
+async function openBoard() {
+  const body = openModal(`<h2>📋 건의 게시판</h2><div class="empty">불러오는 중…</div>`);
+  let posts;
+  try { posts = await api.listPosts(); } catch (err) { body.innerHTML = `<h2>📋 건의 게시판</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  body.innerHTML = `<h2>📋 건의 게시판</h2>
+    <p class="sub small">건의사항이나 하고 싶은 말을 남겨 주세요. 신고가 5개 쌓이면 글·댓글이 자동으로 삭제돼요.</p>
+    <button class="btn indigo wide" id="bdNew">✏️ 글쓰기</button>
+    <div class="posts" id="bdList"></div>
+    <button class="btn gray wide hidden" id="bdMore" style="margin-top:8px">더 보기</button>`;
+  $("bdNew").onclick = () => openCompose();
+  const list = $("bdList");
+  const add = rows => {
+    for (const p of rows) {
+      const d = document.createElement("div"); d.className = "post";
+      d.innerHTML = `<div class="ptitle">${esc(p.title)}${p.comment_cnt ? ` <span class="ccnt">💬${p.comment_cnt}</span>` : ""}</div>
+        <div class="sub small">${esc(p.nickname)}${p.mine ? " (나)" : ""} · ${ago(p.created_at)}</div>`;
+      d.onclick = () => openPost(p.id);
+      list.appendChild(d);
+    }
+    $("bdMore").classList.toggle("hidden", rows.length < 30);
+    if (rows.length) $("bdMore").onclick = async () => { try { add(await api.listPosts(rows[rows.length - 1].id)); } catch (err) { toast(errText(err)); } };
+  };
+  if (!posts.length) list.innerHTML = `<div class="empty">아직 글이 없어요. 첫 건의를 남겨 보세요!</div>`;
+  add(posts);
+}
+
+function openCompose() {
+  openModal(`<h2>✏️ 글쓰기</h2>
+    <input class="field" id="cpT" maxlength="60" placeholder="제목 (60자까지)">
+    <textarea class="field" id="cpB" maxlength="2000" rows="8" placeholder="내용 (2000자까지)"></textarea>
+    <div class="row"><button class="btn gray" id="cpBack">취소</button><button class="btn indigo" id="cpGo">올리기</button></div>`);
+  $("cpBack").onclick = () => openBoard();
+  $("cpGo").onclick = async () => {
+    const t = $("cpT").value.trim(), b = $("cpB").value.trim();
+    if (!t || !b) { toast("제목과 내용을 써 주세요"); return; }
+    $("cpGo").disabled = true;
+    try { const id = await api.createPost(t, b); toast("글을 올렸어요"); openPost(id); }
+    catch (err) { toast(errText(err)); $("cpGo").disabled = false; }
+  };
+}
+
+async function doReport(kind, id, after) {
+  if (!confirm("신고할까요? 신고가 5개 쌓이면 자동으로 삭제돼요.")) return;
+  try {
+    const r = await api.report(kind, id);
+    toast(r === "deleted" ? "신고가 5개 쌓여서 삭제됐어요" : "신고했어요");
+    after(r === "deleted");
+  } catch (err) { toast(errText(err)); }
+}
+
+async function openPost(id) {
+  const body = openModal(`<div class="empty">불러오는 중…</div>`);
+  let p;
+  try { p = await api.getPost(id); } catch (err) { body.innerHTML = `<div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  if (!p) { body.innerHTML = `<div class="empty">삭제된 글이에요</div><button class="btn gray wide" id="poBack">목록으로</button>`; $("poBack").onclick = openBoard; return; }
+  body.innerHTML = `<h2>${esc(p.title)}</h2>
+    <div class="sub small">${esc(p.nickname)}${p.mine ? " (나)" : ""} · ${ago(p.created_at)}</div>
+    <div class="pbody">${esc(p.body)}</div>
+    <div class="pact">${p.mine ? `<button class="btn gray sm" id="poDel">삭제</button>`
+      : `<button class="btn gray sm" id="poRep" ${p.reported ? "disabled" : ""}>${p.reported ? "신고함" : "🚨 신고"}</button>`}</div>
+    <h3 class="step">댓글 ${p.comments.length}</h3>
+    <div id="poCm"></div>
+    <div class="addrow" style="margin-top:8px">
+      <input class="field cm-in" id="poIn" maxlength="500" placeholder="댓글 쓰기 (500자까지)">
+      <button class="btn indigo" id="poGo">등록</button></div>
+    <button class="btn gray wide" id="poBack">목록으로</button>`;
+  $("poBack").onclick = openBoard;
+  if (p.mine) $("poDel").onclick = async () => {
+    if (!confirm("이 글을 삭제할까요?")) return;
+    try { await api.deletePost(id); toast("삭제했어요"); openBoard(); } catch (err) { toast(errText(err)); }
+  };
+  else if (!p.reported) $("poRep").onclick = () => doReport("p", id, gone => gone ? openBoard() : openPost(id));
+  const cm = $("poCm");
+  if (!p.comments.length) cm.innerHTML = `<div class="empty small">첫 댓글을 남겨 보세요</div>`;
+  for (const c of p.comments) {
+    const d = document.createElement("div"); d.className = "cmt";
+    d.innerHTML = `<div><b>${esc(c.nickname)}</b>${c.mine ? " (나)" : ""} <span class="sub small">${ago(c.created_at)}</span></div>
+      <div class="cbody">${esc(c.body)}</div>
+      <div class="cact">${c.mine ? `<button data-a="del">삭제</button>` : c.reported ? `<span class="sub small">신고함</span>` : `<button data-a="rep">신고</button>`}</div>`;
+    d.onclick = async e => {
+      const a = e.target.dataset.a;
+      if (a === "del") {
+        if (!confirm("댓글을 삭제할까요?")) return;
+        try { await api.deleteComment(c.id); openPost(id); } catch (err) { toast(errText(err)); }
+      } else if (a === "rep") doReport("c", c.id, () => openPost(id));
+    };
+    cm.appendChild(d);
+  }
+  $("poGo").onclick = async () => {
+    const t = $("poIn").value.trim();
+    if (!t) return;
+    $("poGo").disabled = true;
+    try { await api.createComment(id, t); openPost(id); } catch (err) { toast(errText(err)); $("poGo").disabled = false; }
+  };
+}
+
+// 데모 화면 확인용
+function demoOpenGame(what) {
+  if (what === "dex") openDex();
+  if (what === "create") { openCreate(); setTimeout(() => { $("crTypes").children[9].click(); $("crName").value = "불꽃화공이"; }, 100); }
+  if (what === "types") openCreate();
+  if (what === "chart") openChart();
+  if (what === "arena") openArena();
+  if (what === "battle") playBattle(9, "민지");
+  if (what === "battleEnd") playBattle(9, "민지").then(() => setTimeout(() => $("btSkip").click(), 400));
+  if (what === "pick") pickTeam("민지님에게 도전! 내 3마리 고르기", async () => {});
+  if (what === "board") openBoard();
+  if (what === "post") openPost(3);
+  if (what === "profile") openProfile({ id: "f1", nickname: "민지" });
+  if (what === "challenge") showChallengePopup({ id: 7, from: "민지" });
+  if (what === "monster") loadDex().then(m => openMonster(m[2]));
+}
+
+renderNotice();
+boot();

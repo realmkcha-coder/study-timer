@@ -9,6 +9,7 @@ const STUDY_MAX_LEVEL = 10;        // 10레벨 = 최종진화
 const DEMON_LEVEL_CNT = 100;       // 집중요괴: 누적 집중깨기 100회마다 1레벨
 const LONG_GAP_MS = 2 * 3600e3;    // 이만큼 자리를 비웠다 돌아오면 "계속 공부했나요?" 확인
 const REFRESH_MS = 30e3;           // 서버에서 최신 상태 다시 받아오는 주기
+const STATUS_MS = 15e3;            // 배틀 신청·결과 확인 주기
 const DEMO = new URLSearchParams(location.search).has("demo");
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -37,7 +38,7 @@ function toast(msg, ms = 2600) {
 
 function errText(e) {
   const m = (e && (e.message || e.error_description)) || String(e);
-  if (/Invalid login credentials/i.test(m)) return "이메일 또는 비밀번호가 틀렸어요";
+  if (/Invalid login credentials/i.test(m)) return "닉네임 또는 비밀번호가 틀렸어요";
   if (/already registered|already been registered/i.test(m)) return "이미 가입된 이메일이에요. 로그인해 주세요";
   if (/Email not confirmed/i.test(m)) return "이메일 인증이 아직 안 됐어요. 메일함을 확인해 주세요";
   if (/Password should be/i.test(m)) return "비밀번호는 6자 이상으로 해주세요";
@@ -59,19 +60,58 @@ function realApi() {
   return {
     async session() { const { data } = await sb.auth.getSession(); return data.session; },
     onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
-    async signUp(email, password, nickname) {
-      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nickname } } });
+    // 닉네임 + PIN 가입: 이메일은 앱이 내부용으로 임의로 만듦 (메일은 보내지 않음)
+    async signUp(nickname, pin, bio) {
+      if (await rpc("nickname_taken", { p_nick: nickname })) throw new Error("이미 있는 닉네임이에요");
+      const rand = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+      const { data, error } = await sb.auth.signUp({ email: `u${rand}@studytimer.app`, password: pin,
+        options: { data: { nickname, bio } } });
       if (error) throw error;
       return data;
     },
-    async signIn(email, password) {
+    async signIn(id, password) {
+      let email = id;
+      if (!id.includes("@")) {
+        email = await rpc("login_email", { p_nick: id });
+        if (!email) throw new Error("없는 닉네임이에요 (예전 이메일 가입이면 이메일을 넣어 주세요)");
+      }
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
       if (error) throw error;
       return data;
     },
     async signOut() { await sb.auth.signOut(); },
     serverNow: () => rpc("server_now"),
-    ensureProfile: nick => rpc("ensure_profile", { p_nickname: nick || null }),
+    ensureProfile: (nick, bio) => rpc("ensure_profile", { p_nickname: nick || null, p_bio: bio || "" }),
+    setBio: b => rpc("set_bio", { p_bio: b }),
+    deleteAccount: () => rpc("delete_account"),
+    status: () => rpc("my_status"),
+    async monsters() {
+      const { data, error } = await sb.from("monsters").select("*").order("id");
+      if (error) throw error;
+      return data;
+    },
+    createMonster: m => rpc("create_monster", { p_name: m.name, p_type: m.type, p_atk: m.atk, p_def: m.def, p_tec: m.tec, p_rage: m.rage }),
+    deleteMonster: id => rpc("delete_monster", { p_id: id }),
+    challenge: (uid, team) => rpc("challenge", { p_target: uid, p_team: team }),
+    respond: (id, ok, team) => rpc("respond_challenge", { p_id: id, p_accept: ok, p_team: team || null }),
+    cancelChallenge: id => rpc("cancel_challenge", { p_id: id }),
+    markSeen: id => rpc("mark_seen", { p_id: id }),
+    async battle(id) {
+      const { data, error } = await sb.from("battles").select("*").eq("id", id).single();
+      if (error) throw error;
+      return data;
+    },
+    ranking: () => rpc("ranking"),
+    recentBattles: uid => rpc("recent_battles", { p_uid: uid }),
+    friendRequest: uid => rpc("send_friend_request", { p_to: uid }),
+    respondFriend: (uid, ok) => rpc("respond_friend_request", { p_from: uid, p_accept: ok }),
+    listPosts: before => rpc("list_posts", { p_before: before || null }),
+    getPost: id => rpc("get_post", { p_id: id }),
+    createPost: (t, b) => rpc("create_post", { p_title: t, p_body: b }),
+    createComment: (p, b) => rpc("create_comment", { p_post: p, p_body: b }),
+    deletePost: id => rpc("delete_post", { p_id: id }),
+    deleteComment: id => rpc("delete_comment", { p_id: id }),
+    report: (k, id) => rpc("report", { p_kind: k, p_id: id }),
     summary: () => rpc("friend_summary"),
     start: () => rpc("start_timer"),
     stop: end => rpc("stop_timer", { p_end: end || null }),
@@ -115,7 +155,6 @@ function demoApi() {
     async session() { return { user: { id: "me", user_metadata: {} } }; },
     onAuth() {}, async signOut() { location.search = ""; },
     async serverNow() { return new Date().toISOString(); },
-    async ensureProfile() { return users[0]; },
     async summary() {
       return users.map(u => ({ ...u, today_sec: days[u.id][today]?.study_sec || 0,
         today_cnt: days[u.id][today]?.break_cnt || 0, total_cnt: total(u.id), is_me: u.id === "me" }));
@@ -134,6 +173,66 @@ function demoApi() {
       return Object.entries(days[uid]).filter(([d]) => d.startsWith(y + "-"))
         .map(([day, r]) => ({ day, ...r }));
     },
+    ...demoGame(),
+  };
+}
+
+function demoGame() {
+  const mons = [
+    { id: 1, name: "불꽃화공이", type: 9, atk: 400, def: 200, tec: 250, rage: 150 },
+    { id: 2, name: "물비스트", type: 10, atk: 250, def: 350, tec: 200, rage: 200 },
+    { id: 3, name: "샤코드래곤", type: 15, atk: 300, def: 200, tec: 300, rage: 200 },
+    { id: 4, name: "냥벨", type: 13, atk: 200, def: 250, tec: 250, rage: 300 },
+    { id: 5, name: "포닉스", type: 17, atk: 250, def: 250, tec: 250, rage: 250 },
+  ];
+  const foe = [
+    { name: "번개칩", type: 11, atk: 350, def: 200, tec: 250, rage: 200 },
+    { name: "와인킹", type: 12, atk: 250, def: 400, tec: 150, rage: 200 },
+    { name: "빡준", type: 16, atk: 450, def: 150, tec: 200, rage: 200 },
+  ];
+  const snap = m => ({ name: m.name, type: m.type, atk: m.atk, def: m.def, tec: m.tec, rage: m.rage });
+  const res = simulateBattle(mons.slice(0, 3).map(snap), foe, 12345);
+  const battles = { 9: { id: 9, a: "me", b: "f1", status: "done", a_team: mons.slice(0, 3).map(snap), b_team: foe, winner: res.w, log: res.log } };
+  const posts = [
+    { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
+    { id: 2, title: "다크모드 말고 라이트모드도 있으면 좋겠어요", body: "밤에는 좋은데 낮에 잘 안 보여요", nickname: "준호", created_at: new Date(Date.now() - 86400e3).toISOString(), comment_cnt: 0, mine: false },
+    { id: 1, title: "[건의] 공부몬 이름 바꾸기 기능", body: "내 공부몬 이름 짓고 싶어요!", nickname: "나", created_at: new Date(Date.now() - 2 * 86400e3).toISOString(), comment_cnt: 1, mine: true },
+  ];
+  return {
+    async ensureProfile() { return { id: "me", nickname: "나", bio: "하루 6시간 목표!" }; },
+    async setBio() {}, async deleteAccount() {},
+    async status() {
+      return { tickets: 23, monsters: mons.length,
+        incoming: [{ id: 7, from: "민지", from_id: "f1", at: new Date().toISOString() }],
+        outgoing: [{ id: 8, to: "준호", to_id: "f2", at: new Date().toISOString() }],
+        results: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
+    },
+    async monsters() { return mons; },
+    async createMonster(m) { mons.push({ ...m, id: mons.length + 10 }); return mons.length + 10; },
+    async deleteMonster(id) { const i = mons.findIndex(m => m.id === id); if (i >= 0) mons.splice(i, 1); },
+    async challenge() { return 10; }, async respond() { return 9; },
+    async cancelChallenge() {}, async markSeen() {},
+    async battle(id) { return battles[9]; },
+    async ranking() {
+      return [
+        { id: "f1", nickname: "민지", bio: "의대 가자", wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true },
+        { id: "me", nickname: "나", bio: "하루 6시간 목표!", wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true },
+        { id: "u9", nickname: "지섭", bio: "비스트 모드", wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true },
+        { id: "f2", nickname: "준호", bio: "", wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true },
+        { id: "u8", nickname: "세민", bio: "샤코샤코", wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
+      ];
+    },
+    async recentBattles() { return [{ id: "f1", opponent: "민지", won: res.w === 0, at: new Date().toISOString(), battle_id: 9, mine: true }]; },
+    async friendRequest() { return "sent"; }, async respondFriend() {},
+    async listPosts() { return posts; },
+    async getPost(id) {
+      const p = posts.find(x => x.id === id);
+      return { ...p, reported: false, comments: [
+        { id: 1, body: "인정합니다", nickname: "준호", created_at: new Date().toISOString(), mine: false },
+        { id: 2, body: "저도요!", nickname: "나", created_at: new Date().toISOString(), mine: true }] };
+    },
+    async createPost() { return 4; }, async createComment() { return 3; },
+    async deletePost() {}, async deleteComment() {}, async report() { return "reported"; },
   };
 }
 
@@ -141,6 +240,7 @@ const api = DEMO ? demoApi() : realApi();
 
 // ---------- 상태 ----------
 let me = null;            // friend_summary 의 내 행
+let profile = null;       // 내 프로필 (자기소개 등)
 let friends = [];         // 친구들 행
 let summaryDay = null;    // summary 를 받아온 날짜
 let summaryAt = 0;
@@ -194,28 +294,33 @@ $("authTabs").addEventListener("click", e => {
   const tab = e.target.dataset.tab;
   if (!tab) return;
   authMode = tab;
+  const su = tab === "signup";
   for (const b of $("authTabs").children) b.classList.toggle("on", b.dataset.tab === tab);
-  $("nick").classList.toggle("hidden", tab !== "signup");
-  $("nick").required = tab === "signup";
-  $("pw").autocomplete = tab === "signup" ? "new-password" : "current-password";
-  $("authBtn").textContent = tab === "signup" ? "가입하기" : "로그인";
+  $("bio").classList.toggle("hidden", !su);
+  $("pw2").classList.toggle("hidden", !su);
+  $("nick").placeholder = su ? "닉네임 (모두에게 보이는 이름, 20자까지)" : "닉네임";
+  $("pw").autocomplete = su ? "new-password" : "current-password";
+  $("pw").maxLength = su ? 6 : 100;
+  $("authBtn").textContent = su ? "가입하기" : "로그인";
   $("authMsg").textContent = "";
 });
 $("authForm").addEventListener("submit", async e => {
   e.preventDefault();
-  const email = $("email").value.trim(), pw = $("pw").value, nick = $("nick").value.trim();
-  $("authBtn").disabled = true;
+  const nick = $("nick").value.trim(), pw = $("pw").value, bio = $("bio").value.trim();
   $("authMsg").textContent = "";
+  if (authMode === "signup") {
+    if (!nick || nick.length > 20 || nick.includes("@")) { $("authMsg").textContent = "닉네임은 1~20자로 해주세요 (@ 빼고)"; return; }
+    if (!/^\d{6}$/.test(pw)) { $("authMsg").textContent = "비밀번호는 숫자 6자리로 해주세요"; return; }
+    if (pw !== $("pw2").value) { $("authMsg").textContent = "비밀번호가 서로 달라요"; return; }
+  }
+  $("authBtn").disabled = true;
   try {
     if (authMode === "signup") {
-      const data = await api.signUp(email, pw, nick);
-      if (!data.session) {
-        $("authMsg").textContent = "가입 확인 메일을 보냈어요.\n메일의 링크를 누른 뒤 로그인해 주세요.";
-        return;
-      }
+      const data = await api.signUp(nick, pw, bio);
+      if (!data.session) { $("authMsg").textContent = "가입은 됐는데 로그인이 안 됐어요. 로그인 탭에서 다시 해주세요"; return; }
       await enterApp(data.session);
     } else {
-      const data = await api.signIn(email, pw);
+      const data = await api.signIn(nick, pw);
       await enterApp(data.session);
     }
   } catch (err) {
@@ -228,8 +333,10 @@ $("authForm").addEventListener("submit", async e => {
 async function enterApp(session) {
   showScreen("loading");
   try {
-    await api.ensureProfile(session.user.user_metadata?.nickname);
+    const md = session.user.user_metadata || {};
+    profile = await api.ensureProfile(md.nickname, md.bio);
     await refreshSummary();
+    refreshStatus();
   } catch (err) {
     showAuth();
     $("authMsg").textContent = "서버 연결 실패: " + errText(err);
@@ -253,6 +360,9 @@ function demoOpen(what) {
   if (what === "friends") openFriends();
   if (what === "friend") openRecords({ id: "f1", nickname: "민지", isMe: false });
   if (what === "end") $("endBtn").click();
+  if (what === "notes") openNotes();
+  if (what === "menu") openMenu();
+  if (what) setTimeout(() => demoOpenGame(what), 300);
 }
 
 // ---------- 서버 상태 ----------
@@ -341,6 +451,13 @@ function render(first = false) {
   $("demonBar").style.width = (into / DEMON_LEVEL_CNT * 100) + "%";
   $("demonNext").textContent = `누적 ${total}회 · 다음까지 ${DEMON_LEVEL_CNT - into}회`;
 
+  // 파이트권
+  if (gameStatus) {
+    const toNext = STUDY_LEVEL_SEC - Math.floor(sec) % STUDY_LEVEL_SEC;
+    const brk = 100 - me.today_cnt % 100;
+    $("ticketLbl").innerHTML = `🎫 파이트권 <b>${gameStatus.tickets}</b>장
+      <span class="sub small">· 공부 ${Math.ceil(toNext / 60)}분 더 → +10장 · 집중깨기 ${brk}회 더 → +1장</span>`;
+  }
   for (const f of liveUpdaters) f(t);
 }
 
@@ -352,6 +469,7 @@ function tick() {
     if (last && Date.now() - last > 60e3) checkLongGap(last);
     localStorage.setItem("lastSeen", Date.now());
     if (seoulDay(t) !== summaryDay || Date.now() - summaryAt > REFRESH_MS) softRefresh();
+    if (Date.now() - statusAt > STATUS_MS) refreshStatus();
     render();
   }
 }
@@ -386,17 +504,34 @@ $("startBtn").addEventListener("click", async () => {
   }
 });
 
-$("breakBtn").addEventListener("click", async () => {
+// 연타가 씹히지 않도록: 손가락이 닿는 순간(pointerdown) 바로 처리, 서버 전송은 모아서 한 번에
+let breakSendTimer = null;
+function pressBreak() {
   if (!me) return;
   me.today_cnt++; me.total_cnt = +me.total_cnt + 1;
-  demonPet.burst(PURPLE, 18, "+1");
+  demonPet.burst(PURPLE, 12, "+1");
   demonPet.shake();
-  render();
+  if (navigator.vibrate) navigator.vibrate(12);
   pendingBreaks++;
   localStorage.setItem("pendingBreaks", pendingBreaks);
+  $("cntLbl").textContent = `오늘 집중깨기 ${me.today_cnt}회`;
+  clearTimeout(breakSendTimer);
+  breakSendTimer = setTimeout(sendBreaks, 600);
+}
+async function sendBreaks() {
   await flushing;                       // 보내는 중인 게 있으면 끝난 뒤
   if (!(await flushBreaks())) toast("인터넷이 연결되면 집중깨기 기록을 다시 보낼게요");
+  else if (pendingBreaks) breakSendTimer = setTimeout(sendBreaks, 300);
+}
+$("breakBtn").addEventListener("pointerdown", e => {
+  if (e.button > 0) return;
+  e.preventDefault();
+  pressBreak();
 });
+// iOS Safari: 연타를 '두 번 탭 확대'로 인식하지 않게 터치 기본 동작을 막음 (pointerdown 은 그대로 옴)
+for (const ev of ["touchstart", "touchend", "dblclick"])
+  $("breakBtn").addEventListener(ev, e => e.preventDefault(), { passive: false });
+$("breakBtn").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pressBreak(); } });
 
 $("endBtn").addEventListener("click", async () => {
   if (!me) return;
@@ -422,6 +557,10 @@ $("endBtn").addEventListener("click", async () => {
 $("recBtn").addEventListener("click", () => me && openRecords({ id: me.id, nickname: me.nickname, isMe: true }));
 $("friendBtn").addEventListener("click", () => me && openFriends());
 $("menuBtn").addEventListener("click", () => me && openMenu());
+$("dexBtn").addEventListener("click", () => me && openDex());
+$("arenaBtn").addEventListener("click", () => me && openArena());
+$("boardBtn").addEventListener("click", () => me && openBoard());
+$("notice").addEventListener("click", () => openNotes());
 
 // ---------- 모달 ----------
 function openModal(html) {
@@ -651,13 +790,18 @@ window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); instal
 
 function openMenu() {
   openModal(`
-    <h2>${esc(me.nickname)}님</h2>
+    <h2>설정 및 설치</h2>
+    <p class="sub">${esc(me.nickname)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
     <div class="menu-list">
-      <button class="btn indigo" id="mInstall">📲 앱으로 설치하기</button>
+      <button class="btn indigo" id="mInstall">📲 앱으로 설치하기 (홈 화면 / 바탕화면)</button>
+      <button class="btn gray" id="mProfile">👤 내 프로필 · 전적 보기</button>
       <button class="btn gray" id="mNick">닉네임 바꾸기</button>
+      <button class="btn gray" id="mBio">자기소개 바꾸기</button>
+      <button class="btn gray" id="mNotes">📢 패치노트 (업데이트 내역)</button>
       <button class="btn gray" id="mImport">예전 PC 프로그램 기록 가져오기 (CSV)</button>
       <input type="file" id="csvFile" accept=".csv,text/csv" class="hidden">
       <button class="btn red" id="mLogout">로그아웃</button>
+      <button class="btn gray" id="mDelete" style="color:#ef9a9a">회원 탈퇴</button>
     </div>
     <div class="help hidden" id="installHelp">
       <p><b>아이폰</b>: Safari로 이 페이지를 열고 아래 공유 버튼 → <b>홈 화면에 추가</b></p>
@@ -672,6 +816,20 @@ function openMenu() {
     const n = prompt("새 닉네임 (1~20자)", me.nickname);
     if (!n || !n.trim()) return;
     try { await api.setNickname(n.trim()); await refreshSummary(); toast("닉네임을 바꿨어요"); closeModal(); }
+    catch (err) { toast(errText(err)); }
+  };
+  $("mBio").onclick = async () => {
+    const b = prompt("자기소개 (100자까지, 모두에게 보여요)", profile?.bio || "");
+    if (b === null) return;
+    try { await api.setBio(b.trim().slice(0, 100)); profile.bio = b.trim().slice(0, 100); toast("자기소개를 바꿨어요"); closeModal(); }
+    catch (err) { toast(errText(err)); }
+  };
+  $("mProfile").onclick = () => openProfile({ id: me.id, nickname: me.nickname, bio: profile?.bio });
+  $("mNotes").onclick = () => openNotes();
+  $("mDelete").onclick = async () => {
+    if (!confirm("정말 탈퇴할까요? 공부 기록, 도감, 배틀 기록, 글이 모두 지워지고 되돌릴 수 없어요.")) return;
+    if (prompt("탈퇴하려면 '탈퇴'라고 입력하세요") !== "탈퇴") return;
+    try { await api.deleteAccount(); await api.signOut(); me = null; toast("탈퇴했어요"); showAuth(); }
     catch (err) { toast(errText(err)); }
   };
   $("mImport").onclick = () => $("csvFile").click();
@@ -710,4 +868,4 @@ if ("serviceWorker" in navigator && location.protocol === "https:" && !DEMO) {
 }
 
 window.addEventListener("error", e => { if (DEMO) toast("오류: " + e.message, 8000); });
-boot();
+// boot() 는 game.js 끝에서 호출
