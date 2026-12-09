@@ -32,6 +32,8 @@
              autocomplete="current-password" maxlength="6" required>
       <input id="pw2" class="hidden" type="password" placeholder="비밀번호 한 번 더" inputmode="numeric"
              autocomplete="new-password" maxlength="6">
+      <input id="refNick" class="hidden" placeholder="🎉 추천인 친구 코드 6자리 (선택)" maxlength="6" autocomplete="off"
+             autocapitalize="characters" style="text-transform:uppercase">
       <button type="submit" class="btn indigo wide" id="authBtn">로그인</button>
       <p id="authMsg" class="msg"></p>
       <p class="sub small">예전에 이메일로 가입했다면 닉네임 칸에 이메일을, 비밀번호 칸에 예전 비밀번호를 넣어 주세요.</p>
@@ -48,6 +50,7 @@
     <button id="menuBtn" class="menu-btn" aria-label="설정 및 설치">설정 및 설치 <b>⋯</b></button>
   </header>
   <button id="notice" class="notice"></button>
+  <button id="eventBar" class="notice event hidden"></button>
 
   <div id="bigTime" class="big">00:00:00</div>
   <div id="subTime" class="sub">오늘 총 공부</div>

@@ -97,6 +97,18 @@ html, body { touch-action: manipulation; }
 .notice { display: flex; align-items: center; gap: 6px; width: 100%; margin: 10px 0 0; padding: 9px 12px;
   background: linear-gradient(90deg, #3b2f5c, #2b3350); border: 1px solid #4a4f7a; border-radius: 10px; color: #f2f2f2;
   font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.notice.event { margin-top: 6px; background: linear-gradient(90deg, #5c2f3f, #4a3a24); border-color: #8a5a3a; }
+.ev-list { padding-left: 18px; line-height: 1.6; font-size: 14px; }
+.ev-me { background: #262833; border-radius: 10px; padding: 12px; margin: 10px 0; text-align: center; }
+.ttl-tag { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: bold;
+  vertical-align: 1px; white-space: nowrap; }
+.ttl-tag.newbie { background: #1f3d2a; color: #8be9a8; border: 1px solid #2e6b43; }
+.ttl-tag.insa { background: linear-gradient(90deg, #6a3fb5, #c0398f); color: #fff; box-shadow: 0 0 6px rgba(192, 57, 143, .5); }
+.code-sm { font-family: Consolas, monospace; color: #ffd54f; letter-spacing: 2px; font-size: 18px; }
+.ev-stat { display: flex; gap: 8px; margin: 8px 0; }
+.ev-stat > div { flex: 1; background: #1c1d26; border-radius: 8px; padding: 8px; font-size: 13px; }
+.ev-stat b { font-size: 22px; color: #ffd54f; }
+.ev-stat span { display: block; color: #9aa0b4; font-size: 12px; }
 .nt-tag { color: #ffd54f; font-weight: bold; white-space: nowrap; }
 .nt-txt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nt-more { color: #9aa0a6; font-size: 18px; }

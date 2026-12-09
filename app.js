@@ -1,4 +1,4 @@
-﻿// 공부 타이머 웹앱
+// 공부 타이머 웹앱
 "use strict";
 
 const SUPABASE_URL = "https://sbvybwweyjfmqizfqtyt.supabase.co";
@@ -74,11 +74,12 @@ function realApi() {
     async session() { const { data } = await sb.auth.getSession(); return data.session; },
     onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
     // 닉네임 + PIN 가입: 이메일은 앱이 내부용으로 임의로 만듦 (메일은 보내지 않음)
-    async signUp(nickname, pin, bio) {
+    async signUp(nickname, pin, bio, ref) {
       if (await rpc("nickname_taken", { p_nick: nickname })) throw new Error("이미 있는 닉네임이에요");
+      if (ref && !(await rpc("friend_code_exists", { p_code: ref }))) throw new Error("추천인 친구 코드를 찾을 수 없어요. 비워 두거나 다시 확인해 주세요");
       const rand = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
       const { data, error } = await sb.auth.signUp({ email: `u${rand}@studytimer.app`, password: pin,
-        options: { data: { nickname, bio } } });
+        options: { data: ref ? { nickname, bio, ref } : { nickname, bio } } });
       if (error) throw error;
       return data;
     },
@@ -117,6 +118,9 @@ function realApi() {
     chooseNext: (id, idx) => rpc("choose_next", { p_id: id, p_idx: idx }),
     advanceBattle: id => rpc("advance_battle", { p_id: id }),
     advanceOverdue: () => rpc("advance_overdue"),
+    setReferrer: code => rpc("set_referrer", { p_code: code }),
+    setTitle: t => rpc("set_title", { p_title: t }),
+    referralCount: uid => rpc("referral_count", { p_uid: uid }),
     exchange: (kind, n) => rpc("exchange", { p_kind: kind, p_n: n }),
     wallet: () => rpc("my_wallet"),
     richRanking: () => rpc("rich_ranking"),
@@ -156,7 +160,7 @@ function demoApi() {
   const today = studyDay(Date.now());
   const users = [
     { id: "me", nickname: "나", friend_code: "AB12CD", running_since: null, is_me: true, rating: 1562, online: true },
-    { id: "f1", nickname: "민지", rating: 1684, running_since: new Date(Date.now() - 50 * 60e3).toISOString(), online: true, last_seen: new Date().toISOString() },
+    { id: "f1", nickname: "민지", rating: 1684, title: "인싸", running_since: new Date(Date.now() - 50 * 60e3).toISOString(), online: true, last_seen: new Date().toISOString() },
     { id: "f2", nickname: "준호", running_since: null, online: false, last_seen: new Date(Date.now() - 23 * 60e3).toISOString() },
   ];
   const days = {};
@@ -255,7 +259,10 @@ function demoGame() {
       else { if (wal.rice < n * 10) throw new Error("쌀이 부족해요 (햇반 1개 = 쌀 10개)"); wal.rice -= n * 10; wal.hetban += n; }
       return { ...wal };
     },
-    async wallet() { return { ...wal }; },
+    async wallet() { return { ...wal, referral_cnt: 4, referral_hetban: 1, referred_by: "민지", title: wal.title || null,
+      titles: ["뉴비"], newbie_until: new Date(Date.now() + 9 * 86400e3).toISOString() }; },
+    async setReferrer() { return { ok: true }; }, async referralCount() { return 4; },
+    async setTitle(t) { wal.title = t; if (typeof me !== "undefined" && me) me.title = t; },
     async richRanking() {
       return [
         { id: "u9", nickname: "지섭", rating: 1503, rice: 3, hetban: 5, wealth: 53, last_seen: new Date(Date.now() - 3 * 3600e3).toISOString() },
@@ -269,11 +276,11 @@ function demoGame() {
     async quickLeave() {},
     async ranking() {
       return [
-        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true, online: true },
+        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, title: "인싸", wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true, online: true },
         { id: "me", nickname: "나", bio: "하루 6시간 목표!", rating: 1562, wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true, online: true },
         { id: "u9", nickname: "지섭", bio: "비스트 모드", rating: 1503, wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true, last_seen: new Date(Date.now() - 3 * 3600e3).toISOString() },
         { id: "f2", nickname: "준호", bio: "", rating: 1391, wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true, last_seen: new Date(Date.now() - 23 * 60e3).toISOString() },
-        { id: "u8", nickname: "세민", bio: "샤코샤코", rating: 1438, provisional: true, wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
+        { id: "u8", nickname: "세민", bio: "샤코샤코", rating: 1438, title: "뉴비", provisional: true, wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
       ];
     },
     async recentBattles() { return [{ id: "f1", opponent: "민지", opp_rating: 1684, delta: res.w === 0 ? 14 : -9, reward: res.w === 0 ? 5 : -1, won: res.w === 0, at: new Date().toISOString(), battle_id: 9, mine: true }]; },
@@ -304,6 +311,12 @@ let dragonPet, demonPet;
 let liveUpdaters = [];    // 모달 안의 실시간 갱신 함수들
 
 // 온라인(앱 화면을 보는 중) / 최근 접속 표시 — 공부 중 표시와는 별개
+// 칭호 (뉴비 / 인싸)
+const TITLES = {
+  "뉴비": { cls: "newbie", icon: "🌱", how: "가입하고 14일 동안 달 수 있어요" },
+  "인싸": { cls: "insa", icon: "✨", how: "친구 추천 10명 이상이면 달 수 있어요" },
+};
+const titleTag = t => t && TITLES[t] ? `<span class="ttl-tag ${TITLES[t].cls}">${TITLES[t].icon}${esc(t)}</span>` : "";
 const presenceTag = u => !u ? "" : (u.is_me || u.online) ? `<span class="pres on">온라인</span>`
   : u.last_seen ? `<span class="pres">${ago(u.last_seen)} 접속</span>` : "";
 const runStartMs = u => (u && u.running_since ? Date.parse(u.running_since) : null);
@@ -355,12 +368,22 @@ $("authTabs").addEventListener("click", e => {
   for (const b of $("authTabs").children) b.classList.toggle("on", b.dataset.tab === tab);
   $("bio").classList.toggle("hidden", !su);
   $("pw2").classList.toggle("hidden", !su);
+  $("refNick").classList.toggle("hidden", !su);
   $("nick").placeholder = su ? "닉네임 (모두에게 보이는 이름, 20자까지)" : "닉네임";
   $("pw").autocomplete = su ? "new-password" : "current-password";
   $("pw").maxLength = su ? 6 : 100;
   $("authBtn").textContent = su ? "가입하기" : "로그인";
   $("authMsg").textContent = "";
 });
+// 공유 링크(?ref=닉네임)로 들어오면 회원가입 탭 + 추천인 자동 입력
+{
+  const ref = new URLSearchParams(location.search).get("ref");
+  if (ref) {
+    $("refNick").value = ref.toUpperCase().slice(0, 6);
+    $("refNick").insertAdjacentHTML("beforebegin", `<p class="sub small" style="margin:2px 0 -4px">🎉 추천인이 자동으로 입력됐어요</p>`);
+    setTimeout(() => $("authTabs").querySelector('[data-tab="signup"]').click(), 0);
+  }
+}
 $("authForm").addEventListener("submit", async e => {
   e.preventDefault();
   const nick = $("nick").value.trim(), pw = $("pw").value, bio = $("bio").value.trim();
@@ -373,9 +396,12 @@ $("authForm").addEventListener("submit", async e => {
   $("authBtn").disabled = true;
   try {
     if (authMode === "signup") {
-      const data = await api.signUp(nick, pw, bio);
+      const ref = $("refNick").value.trim().toUpperCase();
+      if (ref && !/^[A-Z0-9]{6}$/.test(ref)) { $("authMsg").textContent = "추천인 친구 코드는 6자리예요 (없으면 비워 두세요)"; return; }
+      const data = await api.signUp(nick, pw, bio, ref);
       if (!data.session) { $("authMsg").textContent = "가입은 됐는데 로그인이 안 됐어요. 로그인 탭에서 다시 해주세요"; return; }
       await enterApp(data.session);
+      setTimeout(() => toast("🌱 설정 및 설치 → 칭호 달기에서 '뉴비' 칭호를 달 수 있어요 (14일)", 5000), 4500);
     } else {
       const data = await api.signIn(nick, pw);
       await enterApp(data.session);
@@ -392,6 +418,20 @@ async function enterApp(session) {
   try {
     const md = session.user.user_metadata || {};
     profile = await api.ensureProfile(md.nickname, md.bio);
+    // 가입할 때 넣은 추천인 → 추천인에게 햇반 (한 번만)
+    const refKey = "refDone:" + session.user.id;
+    if (md.ref && !localStorage.getItem(refKey)) {
+      api.setReferrer(md.ref).then(r => {
+        localStorage.setItem(refKey, "1");
+        if (r && r.ok) {
+          toast(`🎉 추천인 ${r.nickname}님과 친구가 됐어요! ${r.hetban ? "추천인에게 🍚 햇반 1개를 보냈어요" : ""}`, 4000);
+          refreshSummary().catch(() => {});
+        }
+      }, err => {
+        const m = errText(err);
+        if (!/인터넷/.test(m)) { localStorage.setItem(refKey, "1"); toast(m, 4000); }   // 연결 문제면 다음에 다시
+      });
+    }
     await refreshSummary();
     refreshStatus();
   } catch (err) {
@@ -407,6 +447,7 @@ async function enterApp(session) {
   render(true);
   checkLongGap();
   maybeShowGuide();
+  maybeShowEvent();     // 사용법을 띄웠으면 건너뜀 (다음 접속 때 표시)
   if (DEMO) demoOpen(new URLSearchParams(location.search).get("open"));
 }
 
@@ -836,7 +877,7 @@ function openFriends() {
     const card = document.createElement("div");
     card.className = "fcard";
     card.innerHTML = `<canvas></canvas><canvas></canvas>
-      <div><div class="fname">${esc(f.nickname)}${ratingTag(f.rating, f.provisional)}<span class="prs"></span></div><div class="sub small st"></div><div class="small lv"></div></div>`;
+      <div><div class="fname">${esc(f.nickname)}${titleTag(f.title)}${ratingTag(f.rating, f.provisional)}<span class="prs"></span></div><div class="sub small st"></div><div class="small lv"></div></div>`;
     list.appendChild(card);
     const [c1, c2] = card.querySelectorAll("canvas");
     const pd = new Pet(c1, "dragon"), pm = new Pet(c2, "demon");
@@ -865,24 +906,27 @@ window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); instal
 // 앱 링크 + 내 친구 코드 공유 (폰은 공유 창, PC는 복사)
 const APP_URL = "https://realmkcha-coder.github.io/study-timer/";
 async function shareApp() {
-  const text = `공부 타이머 같이 해요! 공부하고 공부몬 배틀도 해요 ⚔️\n가입 후 👥 친구에서 내 친구 코드 ${me.friend_code || ""} 입력하면 친구가 돼요`;
+  const code = me.friend_code || "";
+  const url = code ? `${APP_URL}?ref=${code}` : APP_URL;
+  const text = `공부 타이머 같이 해요! 공부하고 공부몬 배틀도 해요 ⚔️\n가입할 때 추천인 친구 코드에 ${code} 넣어 주세요 (링크로 들어오면 자동 입력, 가입하면 바로 친구가 돼요)`;
   if (navigator.share) {
-    try { await navigator.share({ title: "공부 타이머", text, url: APP_URL }); return; }
+    try { await navigator.share({ title: "공부 타이머", text, url }); return; }
     catch (err) { if (err && err.name === "AbortError") return; }
   }
-  try { await navigator.clipboard.writeText(`${text}\n${APP_URL}`); toast("초대 메시지와 링크를 복사했어요. 카톡에 붙여넣어 보내세요", 3500); }
-  catch { prompt("이 링크를 복사해서 보내세요", APP_URL); }
+  try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("초대 메시지와 링크를 복사했어요. 카톡에 붙여넣어 보내세요", 3500); }
+  catch { prompt("이 링크를 복사해서 보내세요", url); }
 }
 
 function openMenu() {
   openModal(`
     <h2>설정 및 설치</h2>
-    <p class="sub">${esc(me.nickname)}${ratingTag(me.rating, me.provisional)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
+    <p class="sub">${esc(me.nickname)}${titleTag(me.title)}${ratingTag(me.rating, me.provisional)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
     <div class="menu-list">
       <button class="btn indigo" id="mInstall">📲 앱으로 설치하기 (홈 화면 / 바탕화면)</button>
       <button class="btn teal" id="mShare">📤 앱 공유하기 (친구 초대)</button>
       <button class="btn gray" id="mGuide">📘 앱 사용법</button>
       <button class="btn gray" id="mProfile">👤 내 프로필 · 전적 보기</button>
+      <button class="btn gray" id="mTitle">🏷️ 칭호 달기 (뉴비 · 인싸)</button>
       <button class="btn gray" id="mNick">닉네임 바꾸기</button>
       <button class="btn gray" id="mBio">자기소개 바꾸기</button>
       <button class="btn gray" id="mNotes">📢 패치노트 (업데이트 내역)</button>
@@ -914,6 +958,7 @@ function openMenu() {
   };
   $("mProfile").onclick = () => openProfile({ id: me.id, nickname: me.nickname, bio: profile?.bio });
   $("mShare").onclick = shareApp;
+  $("mTitle").onclick = openTitles;
   $("mNotes").onclick = () => openNotes();
   $("mGuide").onclick = () => openGuide(false);
   $("mDelete").onclick = async () => {

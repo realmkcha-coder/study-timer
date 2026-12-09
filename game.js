@@ -52,6 +52,61 @@ function openNotes() {
       <ul>${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")}`);
 }
 
+// ---------- 이벤트 배너 ----------
+function renderEvent() {
+  const ev = EVENTS[0], bar = $("eventBar");
+  bar.classList.toggle("hidden", !ev);
+  if (!ev) return;
+  const isNew = localStorage.getItem("eventSeen") !== ev.id;
+  bar.innerHTML = `<span class="nt-tag">🎉 이벤트</span><span class="nt-txt">${esc(ev.title)}</span>${isNew ? '<span class="new">NEW</span>' : ""}<span class="nt-more">›</span>`;
+}
+async function openEvent() {
+  const ev = EVENTS[0];
+  if (!ev) return;
+  localStorage.setItem("eventSeen", ev.id);
+  renderEvent();
+  const body = openModal(`<h2>🎉 ${esc(ev.title)}</h2>
+    <ul class="ev-list">${ev.desc.map(d => `<li>${d}</li>`).join("")}</ul>
+    <div class="ev-me" id="evMe">불러오는 중…</div>
+    <button class="btn teal wide" id="evShare">📤 친구에게 앱 공유하기 (추천인 자동 입력)</button>`);
+  $("evShare").onclick = shareApp;
+  try {
+    const w = await api.wallet();
+    if (!body.isConnected) return;
+    $("evMe").innerHTML = `<div>내 친구 코드(추천인 코드): <b class="code-sm">${esc(me.friend_code || "------")}</b></div>
+      <div class="ev-stat"><div><b>${w.referral_cnt ?? 0}</b>명<span>추천받은 횟수</span></div>
+        <div><b>${w.referral_hetban ?? 0}</b>개<span>받은 햇반</span></div></div>
+      <div class="sub small">다음 햇반까지 ${3 - (w.referral_cnt ?? 0) % 3}명 · 인싸 칭호까지 ${Math.max(10 - (w.referral_cnt ?? 0), 0) || "달성!"}${(w.referral_cnt ?? 0) >= 10 ? "" : "명"}</div>
+      ${w.referred_by ? `<div class="sub small">나를 초대한 사람: ${esc(w.referred_by)}</div>` : ""}`;
+  } catch { if (body.isConnected) $("evMe").textContent = ""; }
+}
+// 칭호 고르기
+async function openTitles() {
+  const body = openModal(`<h2>🏷️ 칭호 달기</h2><div class="empty">불러오는 중…</div>`);
+  let w;
+  try { w = await api.wallet(); } catch (err) { body.innerHTML = `<h2>🏷️ 칭호 달기</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  const have = new Set(w.titles || []);
+  const until = w.newbie_until ? seoulDay(Date.parse(w.newbie_until)) : "";
+  const note = { "뉴비": have.has("뉴비") ? `${until}까지 달 수 있어요` : "가입 후 14일이 지나서 달 수 없어요",
+                 "인싸": have.has("인싸") ? "추천 10명 달성!" : `친구 추천 10명 이상 (지금 ${w.referral_cnt ?? 0}명)` };
+  body.innerHTML = `<h2>🏷️ 칭호 달기</h2>
+    <p class="sub small">고른 칭호는 닉네임 옆에 모두에게 보여요. 지금: ${w.title ? titleTag(w.title) : "없음"}</p>
+    ${Object.keys(TITLES).map(t => `<div class="exrow"><div>${titleTag(t)}<div class="sub small">${TITLES[t].how}<br>${note[t]}</div></div>
+      ${w.title === t ? `<span class="tag">사용 중</span>` : `<button class="btn teal sm" data-t="${t}" ${have.has(t) ? "" : "disabled"}>${have.has(t) ? "달기" : "🔒"}</button>`}</div>`).join("")}
+    <button class="btn gray wide" data-t="" ${w.title ? "" : "disabled"}>칭호 떼기</button>`;
+  body.querySelectorAll("[data-t]").forEach(b => b.onclick = async () => {
+    const t = b.dataset.t || null;
+    try { await api.setTitle(t); toast(t ? `${t} 칭호를 달았어요!` : "칭호를 뗐어요"); await refreshSummary(); openTitles(); }
+    catch (err) { toast(errText(err)); }
+  });
+}
+
+function maybeShowEvent() {
+  const ev = EVENTS[0];
+  if (ev && localStorage.getItem("eventSeen") !== ev.id && !modalOpen()) openEvent();
+}
+
 // ---------- 앱 사용법 (처음 들어오면 표시) ----------
 const GUIDE = [
   ["⏱", "공부 타이머", "<b>▶ 시작</b>을 누르면 공부 시간이 기록돼요. 폰 화면을 꺼도, 앱을 닫아도 시간은 정확히 계산돼요. 끝나면 <b>⏸ 정지</b>."],
@@ -522,7 +577,7 @@ async function openArena() {
       : u.req_got ? `<button class="btn teal sm" data-a="acc">친구 수락</button>`
       : u.req_sent ? `<span class="tag">신청됨</span>` : `<button class="btn gray sm" data-a="fr">＋친구</button>`;
     d.innerHTML = `<div class="rk">${medal}</div>
-      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : ""}${u.is_me ? "" : presenceTag(u)}</div>
+      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${titleTag(u.title)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : ""}${u.is_me ? "" : presenceTag(u)}</div>
         <div class="sub small">${esc(u.bio || "")}</div></div>
       <div class="rwl"><b>${u.wins}</b>승 ${u.losses}패</div>
       <div class="ract">${u.is_me ? "" : `<button class="btn crimson sm" data-a="ch" ${u.can_fight ? "" : "disabled title='파이트권 없음'"}>⚔️</button>`}${fbtn}</div>`;
@@ -563,7 +618,7 @@ function renderRich(el, rows) {
     const d = document.createElement("div");
     d.className = "rrow" + (u.is_me ? " me" : "");
     d.innerHTML = `<div class="rk">${["🥇", "🥈", "🥉"][i] || i + 1}</div>
-      <div class="rinfo"><div class="rname">${esc(u.nickname)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : presenceTag(u)}</div>
+      <div class="rinfo"><div class="rname">${esc(u.nickname)}${titleTag(u.title)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : presenceTag(u)}</div>
         <div class="sub small">🍚 햇반 ${u.hetban} · 🌾 쌀 ${u.rice}</div></div>
       <div class="rwl"><b>${Number(u.wealth).toLocaleString()}</b><div class="sub small">쌀 환산</div></div>`;
     d.onclick = () => openProfile(u);
@@ -624,8 +679,9 @@ async function openProfile(u) {
   const r = rank.find(x => x.id === u.id) || u;
   const pos = rank.findIndex(x => x.id === u.id) + 1;
   const total = (+r.wins || 0) + (+r.losses || 0);
-  body.innerHTML = `<h2>👤 ${esc(r.nickname)}${ratingTag(r.rating, r.provisional)}${presenceTag(r)}</h2>
+  body.innerHTML = `<h2>👤 ${esc(r.nickname)}${titleTag(r.title)}${ratingTag(r.rating, r.provisional)}${presenceTag(r)}</h2>
     <div class="pf-bio">${esc(r.bio || "자기소개가 없어요")}</div>
+    <div class="sub small" id="pfRef" style="text-align:center;margin:-4px 0 8px"></div>
     <div class="pf-stat"><div><b>${r.rating ?? 1500}${r.provisional ? "?" : ""}</b><span>레이팅</span></div>
       <div><b>${r.wins || 0}승 ${r.losses || 0}패</b><span>전적</span></div>
       <div><b>${total ? Math.round(r.wins / total * 100) : 0}%</b><span>승률</span></div><div><b>${pos || "-"}</b><span>랭킹</span></div></div>
@@ -642,6 +698,7 @@ async function openProfile(u) {
       : sendFriendReq(r, e.target);
   }
   battleList($("pfList"), rows, r.nickname);
+  api.referralCount(r.id).then(n => { if ($("pfRef") && n) $("pfRef").textContent = `🎉 친구 추천 ${n}명`; }, () => {});
 }
 
 async function playBattle(id, oppName) {
@@ -867,6 +924,8 @@ function demoOpenGame(what) {
   if (what === "arena") openArena();
   if (what === "rich") openArena().then(() => $("arTabs").children[1].click());
   if (what === "exchange") openExchange();
+  if (what === "event") openEvent();
+  if (what === "titles") openTitles();
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }
   if (what === "battle") playBattle(9, "민지");
   if (what === "live") playBattle(11, "민지");
@@ -881,4 +940,6 @@ function demoOpenGame(what) {
 }
 
 renderNotice();
+renderEvent();
+$("eventBar").addEventListener("click", () => openEvent());
 boot();
