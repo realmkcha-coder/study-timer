@@ -34,6 +34,36 @@ function openNotes() {
       <ul>${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")}`);
 }
 
+// ---------- 앱 사용법 (처음 들어오면 표시) ----------
+const GUIDE = [
+  ["⏱", "공부 타이머", "<b>▶ 시작</b>을 누르면 공부 시간이 기록돼요. 폰 화면을 꺼도, 앱을 닫아도 시간은 정확히 계산돼요. 끝나면 <b>⏸ 정지</b>."],
+  ["☕", "집중깨기", "공부가 안 될 때 눌러요. 누를 때마다 집중요괴가 반응하고, 누적 100회마다 요괴가 1레벨씩 커져요."],
+  ["🐉", "공부몬", "오늘 공부 30분마다 1레벨. 10레벨이 되면 최종진화 <b>용왕</b>! (매일 알부터 다시 시작)"],
+  ["🎫", "파이트권", "처음 <b>10장</b> + 매일 공부 30분마다 <b>10장</b>, 집중깨기 100회마다 <b>1장</b>. 받은 파이트권은 계속 남아요."],
+  ["📖", "도감", "타입(학과) 고르기 → 공격·방어·기술·폭주에 1000포인트 나누기 → 이름 짓기. 최대 50마리까지 만들 수 있어요."],
+  ["⚔️", "배틀", "<b>배틀 · 랭킹</b>에서 상대에게 도전 → 상대가 10분 안에 수락하면 서로 3마리씩 골라 자동 배틀! 둘 다 파이트권 1장을 써요. 도감에 3마리 이상 있어야 해요."],
+  ["🔥", "상성", "타입 기술은 상성에 따라 2배·0.5배·0배. 도감의 <b>상성표</b>에서 확인하세요."],
+  ["🏆", "랭킹 · 친구", "모든 사용자의 전적이 랭킹에 나와요. 랭킹에서 바로 친구 신청, <b>👥 친구</b>에서 친구 코드로도 추가할 수 있어요."],
+  ["📋", "게시판", "건의사항을 남겨 주세요. 신고가 5개 쌓인 글·댓글은 자동으로 삭제돼요."],
+  ["📲", "설치", "오른쪽 위 <b>설정 및 설치</b> → 앱으로 설치하기. 아이폰은 Safari 공유 → <b>홈 화면에 추가</b>."],
+];
+function openGuide(auto) {
+  openModal(`<h2>📘 앱 사용법</h2>
+    <div class="guide">${GUIDE.map(([i, t, d]) =>
+      `<div class="gitem"><div class="gicon">${i}</div><div><b>${t}</b><div class="small gdesc">${d}</div></div></div>`).join("")}</div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn gray" id="gdHide">다시 안 보기</button>
+      <button class="btn indigo" id="gdOk">시작하기</button>
+    </div>
+    <p class="sub small" style="text-align:center">사용법은 <b>설정 및 설치</b>에서 언제든 다시 볼 수 있어요</p>`);
+  $("gdHide").onclick = () => { localStorage.setItem("guideHidden", "1"); toast("다음부터 사용법을 띄우지 않을게요"); closeModal(); };
+  $("gdOk").onclick = () => closeModal();
+  if (!auto) $("gdHide").textContent = localStorage.getItem("guideHidden") ? "계속 안 보기" : "다시 안 보기";
+}
+function maybeShowGuide() {
+  if (!localStorage.getItem("guideHidden") && !modalOpen()) openGuide(true);
+}
+
 // ---------- 상태 확인 (배틀 신청 알림) ----------
 async function refreshStatus() {
   if (statusBusy || !me) return;
@@ -550,6 +580,7 @@ async function openPost(id) {
 
 // 데모 화면 확인용
 function demoOpenGame(what) {
+  if (what === "guide") openGuide(true);
   if (what === "dex") openDex();
   if (what === "create") { openCreate(); setTimeout(() => { $("crTypes").children[9].click(); $("crName").value = "불꽃화공이"; }, 100); }
   if (what === "types") openCreate();

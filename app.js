@@ -349,6 +349,7 @@ async function enterApp(session) {
   }
   render(true);
   checkLongGap();
+  maybeShowGuide();
   if (DEMO) demoOpen(new URLSearchParams(location.search).get("open"));
 }
 
@@ -794,6 +795,7 @@ function openMenu() {
     <p class="sub">${esc(me.nickname)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
     <div class="menu-list">
       <button class="btn indigo" id="mInstall">📲 앱으로 설치하기 (홈 화면 / 바탕화면)</button>
+      <button class="btn gray" id="mGuide">📘 앱 사용법</button>
       <button class="btn gray" id="mProfile">👤 내 프로필 · 전적 보기</button>
       <button class="btn gray" id="mNick">닉네임 바꾸기</button>
       <button class="btn gray" id="mBio">자기소개 바꾸기</button>
@@ -826,6 +828,7 @@ function openMenu() {
   };
   $("mProfile").onclick = () => openProfile({ id: me.id, nickname: me.nickname, bio: profile?.bio });
   $("mNotes").onclick = () => openNotes();
+  $("mGuide").onclick = () => openGuide(false);
   $("mDelete").onclick = async () => {
     if (!confirm("정말 탈퇴할까요? 공부 기록, 도감, 배틀 기록, 글이 모두 지워지고 되돌릴 수 없어요.")) return;
     if (prompt("탈퇴하려면 '탈퇴'라고 입력하세요") !== "탈퇴") return;
