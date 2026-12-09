@@ -782,6 +782,7 @@ function openFriends() {
       <div class="sub small">내 친구 코드 (친구에게 알려주세요)</div>
       <div class="code" id="myCode">${esc(me.friend_code || "------")}</div>
       <button class="btn gray" id="copyCode" style="padding:8px 14px;font-size:14px;margin-top:6px">코드 복사</button>
+      <button class="btn teal" id="shareApp" style="padding:8px 14px;font-size:14px;margin-top:6px">📤 앱 공유하기</button>
     </div>
     <div class="addrow">
       <input id="fcode" class="field" maxlength="6" placeholder="친구 코드 입력" autocomplete="off">
@@ -793,6 +794,7 @@ function openFriends() {
     try { await navigator.clipboard.writeText(me.friend_code); toast("복사했어요"); }
     catch { toast("코드: " + me.friend_code); }
   };
+  $("shareApp").onclick = shareApp;
   $("addF").onclick = async () => {
     const code = $("fcode").value.trim().toUpperCase();
     if (code.length !== 6) { toast("친구 코드 6자리를 입력해 주세요"); return; }
@@ -841,12 +843,25 @@ function openFriends() {
 let installEvt = null;
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; });
 
+// 앱 링크 + 내 친구 코드 공유 (폰은 공유 창, PC는 복사)
+const APP_URL = "https://realmkcha-coder.github.io/study-timer/";
+async function shareApp() {
+  const text = `공부 타이머 같이 해요! 공부하고 공부몬 배틀도 해요 ⚔️\n가입 후 👥 친구에서 내 친구 코드 ${me.friend_code || ""} 입력하면 친구가 돼요`;
+  if (navigator.share) {
+    try { await navigator.share({ title: "공부 타이머", text, url: APP_URL }); return; }
+    catch (err) { if (err && err.name === "AbortError") return; }
+  }
+  try { await navigator.clipboard.writeText(`${text}\n${APP_URL}`); toast("초대 메시지와 링크를 복사했어요. 카톡에 붙여넣어 보내세요", 3500); }
+  catch { prompt("이 링크를 복사해서 보내세요", APP_URL); }
+}
+
 function openMenu() {
   openModal(`
     <h2>설정 및 설치</h2>
     <p class="sub">${esc(me.nickname)}${ratingTag(me.rating, me.provisional)}님 · ${esc(profile?.bio || "자기소개가 없어요")}</p>
     <div class="menu-list">
       <button class="btn indigo" id="mInstall">📲 앱으로 설치하기 (홈 화면 / 바탕화면)</button>
+      <button class="btn teal" id="mShare">📤 앱 공유하기 (친구 초대)</button>
       <button class="btn gray" id="mGuide">📘 앱 사용법</button>
       <button class="btn gray" id="mProfile">👤 내 프로필 · 전적 보기</button>
       <button class="btn gray" id="mNick">닉네임 바꾸기</button>
@@ -879,6 +894,7 @@ function openMenu() {
     catch (err) { toast(errText(err)); }
   };
   $("mProfile").onclick = () => openProfile({ id: me.id, nickname: me.nickname, bio: profile?.bio });
+  $("mShare").onclick = shareApp;
   $("mNotes").onclick = () => openNotes();
   $("mGuide").onclick = () => openGuide(false);
   $("mDelete").onclick = async () => {
