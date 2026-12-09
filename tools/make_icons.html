@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><body style="margin:0;background:#000">
+<canvas id="c" width="512" height="512"></canvas>
+<script src="../draw.js"></script>
+<script>
+// 아이콘: 어두운 배경 위의 꼬마용 (headless Edge 로 스크린샷 → PNG)
+const c = document.getElementById("c").getContext("2d");
+c.fillStyle = "#1e1f26"; c.fillRect(0, 0, 512, 512);
+const g = c.createRadialGradient(256, 250, 40, 256, 250, 260);
+g.addColorStop(0, "#3a3d5a"); g.addColorStop(1, "#1e1f26");
+c.fillStyle = g; c.fillRect(0, 0, 512, 512);
+// 한 번 그려서 위치를 잰 뒤, 가운데에 크게
+const tmp = document.createElement("canvas").getContext("2d");
+const [gx, gyc, hw, hh] = drawDragon(tmp, 5, 240, 230, 0, 0, 0);
+const sc = 3.3;
+c.save();
+c.translate(256 - (gx + 8) * sc, 262 - gyc * sc);
+c.scale(sc, sc);
+drawDragon(c, 5, 240, 230, 0, 0, 0);
+c.restore();
+</script>
+</body></html>

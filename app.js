@@ -1,0 +1,713 @@
+// 공부 타이머 웹앱
+"use strict";
+
+const SUPABASE_URL = "https://sbvybwweyjfmqizfqtyt.supabase.co";
+const SUPABASE_KEY = "sb_publishable_lU6V1ZBGH4GoeLp0x7GEOw_9Owyf4F1"; // 공개용 키 (비밀 아님)
+
+const STUDY_LEVEL_SEC = 30 * 60;   // 공부몬: 오늘 공부 30분마다 1레벨
+const STUDY_MAX_LEVEL = 10;        // 10레벨 = 최종진화
+const DEMON_LEVEL_CNT = 100;       // 집중요괴: 누적 집중깨기 100회마다 1레벨
+const LONG_GAP_MS = 2 * 3600e3;    // 이만큼 자리를 비웠다 돌아오면 "계속 공부했나요?" 확인
+const REFRESH_MS = 30e3;           // 서버에서 최신 상태 다시 받아오는 주기
+const DEMO = new URLSearchParams(location.search).has("demo");
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+// ---------- 공통 도우미 ----------
+const $ = id => document.getElementById(id);
+let timeOffset = 0, serverTimeOk = false;
+const now = () => Date.now() + timeOffset;
+const DAY_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" });
+const seoulDay = ms => DAY_FMT.format(new Date(ms));                 // "2026-12-09"
+const dayStart = day => Date.parse(day + "T00:00:00+09:00");
+const pad = n => String(n).padStart(2, "0");
+function fmt(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 3600 / 60))}:${pad(sec % 60)}`;
+}
+const hm = ms => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let toastTimer;
+function toast(msg, ms = 2600) {
+  const t = $("toast");
+  t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), ms);
+}
+
+function errText(e) {
+  const m = (e && (e.message || e.error_description)) || String(e);
+  if (/Invalid login credentials/i.test(m)) return "이메일 또는 비밀번호가 틀렸어요";
+  if (/already registered|already been registered/i.test(m)) return "이미 가입된 이메일이에요. 로그인해 주세요";
+  if (/Email not confirmed/i.test(m)) return "이메일 인증이 아직 안 됐어요. 메일함을 확인해 주세요";
+  if (/Password should be/i.test(m)) return "비밀번호는 6자 이상으로 해주세요";
+  if (/rate limit/i.test(m)) return "요청이 너무 많아요. 잠시 후 다시 해주세요";
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "인터넷 연결을 확인해 주세요";
+  return m;
+}
+
+// ---------- 서버 통신 ----------
+function realApi() {
+  const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+  const rpc = async (fn, args) => {
+    const { data, error } = await sb.rpc(fn, args);
+    if (error) throw error;
+    return data;
+  };
+  return {
+    async session() { const { data } = await sb.auth.getSession(); return data.session; },
+    onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
+    async signUp(email, password, nickname) {
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nickname } } });
+      if (error) throw error;
+      return data;
+    },
+    async signIn(email, password) {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      return data;
+    },
+    async signOut() { await sb.auth.signOut(); },
+    serverNow: () => rpc("server_now"),
+    ensureProfile: nick => rpc("ensure_profile", { p_nickname: nick || null }),
+    summary: () => rpc("friend_summary"),
+    start: () => rpc("start_timer"),
+    stop: end => rpc("stop_timer", { p_end: end || null }),
+    addBreak: n => rpc("add_break", { p_n: n }),
+    addFriend: code => rpc("add_friend", { p_code: code }),
+    removeFriend: id => rpc("remove_friend", { p_friend: id }),
+    setNickname: n => rpc("set_nickname", { p_nickname: n }),
+    importDays: rows => rpc("import_days", { p_rows: rows }),
+    async year(uid, y) {
+      const { data, error } = await sb.from("daily").select("day,study_sec,break_cnt")
+        .eq("user_id", uid).gte("day", `${y}-01-01`).lte("day", `${y}-12-31`);
+      if (error) throw error;
+      return data;
+    },
+  };
+}
+
+// ?demo 로 열면 서버 없이 가짜 데이터로 화면 확인
+function demoApi() {
+  const today = seoulDay(Date.now());
+  const users = [
+    { id: "me", nickname: "나", friend_code: "AB12CD", running_since: null, is_me: true },
+    { id: "f1", nickname: "민지", running_since: new Date(Date.now() - 50 * 60e3).toISOString() },
+    { id: "f2", nickname: "준호", running_since: null },
+  ];
+  const days = {};
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const u of users) {
+    days[u.id] = {};
+    for (let i = 1; i < 340; i++) {
+      const d = seoulDay(Date.now() - i * 86400e3);
+      if (rnd() < .7) days[u.id][d] = { study_sec: Math.floor(1800 + rnd() * 6 * 3600), break_cnt: Math.floor(rnd() * 4) };
+    }
+  }
+  days.me[today] = { study_sec: 4 * 3600 - 70, break_cnt: 3 };
+  days.f1[today] = { study_sec: 5.2 * 3600, break_cnt: 1 };
+  days.f2[today] = { study_sec: 1.1 * 3600, break_cnt: 12 };
+  const total = id => Object.values(days[id]).reduce((a, r) => a + r.break_cnt, 0) + (id === "f2" ? 300 : 0);
+  return {
+    async session() { return { user: { id: "me", user_metadata: {} } }; },
+    onAuth() {}, async signOut() { location.search = ""; },
+    async serverNow() { return new Date().toISOString(); },
+    async ensureProfile() { return users[0]; },
+    async summary() {
+      return users.map(u => ({ ...u, today_sec: days[u.id][today]?.study_sec || 0,
+        today_cnt: days[u.id][today]?.break_cnt || 0, total_cnt: total(u.id), is_me: u.id === "me" }));
+    },
+    async start() { return users[0].running_since = users[0].running_since || new Date().toISOString(); },
+    async stop() {
+      const s = Date.parse(users[0].running_since);
+      days.me[today].study_sec += Math.floor((Date.now() - s) / 1000);
+      users[0].running_since = null;
+    },
+    async addBreak(n) { days.me[today].break_cnt += n; },
+    async addFriend() { throw new Error("데모 모드에서는 친구 추가가 안 돼요"); },
+    async removeFriend() {}, async setNickname(n) { users[0].nickname = n; },
+    async importDays(rows) { return rows.length; },
+    async year(uid, y) {
+      return Object.entries(days[uid]).filter(([d]) => d.startsWith(y + "-"))
+        .map(([day, r]) => ({ day, ...r }));
+    },
+  };
+}
+
+const api = DEMO ? demoApi() : realApi();
+
+// ---------- 상태 ----------
+let me = null;            // friend_summary 의 내 행
+let friends = [];         // 친구들 행
+let summaryDay = null;    // summary 를 받아온 날짜
+let summaryAt = 0;
+let pendingBreaks = +localStorage.getItem("pendingBreaks") || 0;
+let busy = false;
+let dragonPet, demonPet;
+let liveUpdaters = [];    // 모달 안의 실시간 갱신 함수들
+
+const runStartMs = u => (u && u.running_since ? Date.parse(u.running_since) : null);
+function todaySecOf(u, t = now()) {
+  if (!u) return 0;
+  let s = u.today_sec;
+  const rs = runStartMs(u);
+  if (rs) s += Math.max(0, (t - Math.max(rs, dayStart(seoulDay(t)))) / 1000);
+  return s;
+}
+const dragonLevel = sec => Math.min(Math.floor(sec / STUDY_LEVEL_SEC), STUDY_MAX_LEVEL);
+const demonLevel = total => Math.floor(total / DEMON_LEVEL_CNT);
+
+// ---------- 시작 ----------
+async function boot() {
+  syncServerTime();
+  const s = await api.session().catch(() => null);
+  if (s) await enterApp(s); else showAuth();
+  api.onAuth((ev, sess) => {
+    if (ev === "SIGNED_OUT") { me = null; showAuth(); }
+  });
+}
+
+async function syncServerTime() {
+  try {
+    const t0 = Date.now();
+    const iso = await api.serverNow();
+    const t1 = Date.now();
+    timeOffset = Date.parse(iso) - (t0 + t1) / 2;
+    serverTimeOk = true;
+  } catch { serverTimeOk = false; }
+}
+
+function showScreen(id) {
+  for (const s of ["loading", "auth", "main"]) $(s).classList.toggle("hidden", s !== id);
+}
+
+// ---------- 로그인 / 회원가입 ----------
+let authMode = "login";
+function showAuth() {
+  showScreen("auth");
+  closeModal();
+}
+$("authTabs").addEventListener("click", e => {
+  const tab = e.target.dataset.tab;
+  if (!tab) return;
+  authMode = tab;
+  for (const b of $("authTabs").children) b.classList.toggle("on", b.dataset.tab === tab);
+  $("nick").classList.toggle("hidden", tab !== "signup");
+  $("nick").required = tab === "signup";
+  $("pw").autocomplete = tab === "signup" ? "new-password" : "current-password";
+  $("authBtn").textContent = tab === "signup" ? "가입하기" : "로그인";
+  $("authMsg").textContent = "";
+});
+$("authForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const email = $("email").value.trim(), pw = $("pw").value, nick = $("nick").value.trim();
+  $("authBtn").disabled = true;
+  $("authMsg").textContent = "";
+  try {
+    if (authMode === "signup") {
+      const data = await api.signUp(email, pw, nick);
+      if (!data.session) {
+        $("authMsg").textContent = "가입 확인 메일을 보냈어요.\n메일의 링크를 누른 뒤 로그인해 주세요.";
+        return;
+      }
+      await enterApp(data.session);
+    } else {
+      const data = await api.signIn(email, pw);
+      await enterApp(data.session);
+    }
+  } catch (err) {
+    $("authMsg").textContent = errText(err);
+  } finally {
+    $("authBtn").disabled = false;
+  }
+});
+
+async function enterApp(session) {
+  showScreen("loading");
+  try {
+    await api.ensureProfile(session.user.user_metadata?.nickname);
+    await refreshSummary();
+  } catch (err) {
+    showAuth();
+    $("authMsg").textContent = "서버 연결 실패: " + errText(err);
+    return;
+  }
+  showScreen("main");
+  if (!dragonPet) {
+    dragonPet = new Pet($("dragonCv"), "dragon");
+    demonPet = new Pet($("demonCv"), "demon");
+  }
+  render(true);
+  checkLongGap();
+  if (DEMO) demoOpen(new URLSearchParams(location.search).get("open"));
+}
+
+// 데모 화면 확인용: ?demo&open=records|year|friends|friend|run|end
+function demoOpen(what) {
+  if (what === "run") { $("startBtn").click(); setTimeout(() => $("breakBtn").click(), 1200); }
+  if (what === "records") openRecords({ id: me.id, nickname: me.nickname, isMe: true });
+  if (what === "year") { openRecords({ id: me.id, nickname: me.nickname, isMe: true }); setTimeout(() => $("recTabs").children[1].click(), 50); }
+  if (what === "friends") openFriends();
+  if (what === "friend") openRecords({ id: "f1", nickname: "민지", isMe: false });
+  if (what === "end") $("endBtn").click();
+}
+
+// ---------- 서버 상태 ----------
+async function refreshSummary() {
+  await flushBreaks();
+  const rows = await api.summary();
+  me = rows.find(r => r.is_me) || null;
+  friends = rows.filter(r => !r.is_me);
+  summaryDay = seoulDay(now());
+  summaryAt = Date.now();
+  // 아직 서버에 못 보낸 집중깨기는 화면에 더해서 보여줌
+  if (me && pendingBreaks) { me.today_cnt += pendingBreaks; me.total_cnt = +me.total_cnt + pendingBreaks; }
+}
+
+let flushing = null;
+async function flushBreaks() {
+  if (flushing) return flushing;
+  if (!pendingBreaks) return true;
+  const n = pendingBreaks;
+  flushing = (async () => {
+    try {
+      await api.addBreak(n);
+      pendingBreaks -= n;
+      localStorage.setItem("pendingBreaks", pendingBreaks);
+      return true;
+    } catch { return false; /* 다음에 다시 시도 */ }
+    finally { flushing = null; }
+  })();
+  return flushing;
+}
+
+let refreshing = false;
+async function softRefresh() {
+  if (refreshing || !me) return;
+  refreshing = true;
+  try { await refreshSummary(); render(); } catch { /* 오프라인이면 다음에 */ }
+  refreshing = false;
+}
+
+// ---------- 메인 화면 ----------
+let prevDragon = null, prevDemon = null;
+function render(first = false) {
+  if (!me) return;
+  const t = now();
+  const day = seoulDay(t);
+  const [y, m, d] = day.split("-").map(Number);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  $("date").textContent = `${y}년 ${m}월 ${d}일 (${WEEKDAYS[wd]})`;
+  $("dateSrc").textContent = serverTimeOk ? "인터넷(서버) 시간 기준" : "기기 시간 기준";
+
+  const running = !!me.running_since;
+  const sec = todaySecOf(me, t);
+  $("bigTime").textContent = fmt(sec);
+  $("subTime").textContent = running
+    ? `🔥 공부 중 · 이번 집중 ${fmt((t - runStartMs(me)) / 1000)}`
+    : "오늘 총 공부 · 시작을 누르면 기록돼요";
+  const sb = $("startBtn");
+  sb.textContent = running ? "⏸ 정지" : "▶ 시작";
+  sb.className = "btn " + (running ? "blue" : "green");
+  $("cntLbl").textContent = `오늘 집중깨기 ${me.today_cnt}회`;
+
+  // 공부몬
+  const lv = dragonLevel(sec);
+  dragonPet.level = lv; dragonPet.running = running;
+  if (!first && prevDragon !== null && lv > prevDragon)
+    dragonPet.levelUp(lv === STUDY_MAX_LEVEL ? "최종진화!!" : "LEVEL UP!", "#fff176", GOLD);
+  prevDragon = lv;
+  $("dragonName").textContent = `공부몬 Lv.${lv} · ${studyStage(lv)}`;
+  if (lv >= STUDY_MAX_LEVEL) {
+    $("dragonBar").style.width = "100%";
+    $("dragonNext").textContent = "최종진화 완료! 대단해요";
+  } else {
+    const into = sec - lv * STUDY_LEVEL_SEC;
+    $("dragonBar").style.width = (into / STUDY_LEVEL_SEC * 100) + "%";
+    $("dragonNext").textContent = `다음 레벨까지 ${fmt(STUDY_LEVEL_SEC - into)}`;
+  }
+
+  // 집중요괴
+  const total = +me.total_cnt;
+  const dlv = demonLevel(total);
+  demonPet.level = dlv;
+  if (!first && prevDemon !== null && dlv > prevDemon) demonPet.levelUp("요괴가 커졌다!", "#ef9a9a", PURPLE);
+  prevDemon = dlv;
+  const into = total % DEMON_LEVEL_CNT;
+  $("demonName").textContent = `집중요괴 Lv.${dlv}`;
+  $("demonBar").style.width = (into / DEMON_LEVEL_CNT * 100) + "%";
+  $("demonNext").textContent = `누적 ${total}회 · 다음까지 ${DEMON_LEVEL_CNT - into}회`;
+
+  for (const f of liveUpdaters) f(t);
+}
+
+function tick() {
+  if (me && document.visibilityState === "visible") {
+    const t = now();
+    // 잠들었다 깨어난 경우(폰 화면 꺼짐 등) 오래 비웠는지 확인
+    const last = +localStorage.getItem("lastSeen") || 0;
+    if (last && Date.now() - last > 60e3) checkLongGap(last);
+    localStorage.setItem("lastSeen", Date.now());
+    if (seoulDay(t) !== summaryDay || Date.now() - summaryAt > REFRESH_MS) softRefresh();
+    render();
+  }
+}
+setInterval(tick, 250);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tick(); });
+
+// ---------- 버튼 ----------
+$("startBtn").addEventListener("click", async () => {
+  if (!me || busy) return;
+  busy = true;
+  const wasRunning = !!me.running_since;
+  const backup = { ...me };
+  try {
+    if (wasRunning) {
+      me.today_sec = todaySecOf(me);     // 화면 먼저 반영
+      me.running_since = null;
+      render();
+      await api.stop();
+      await refreshSummary();
+    } else {
+      me.running_since = new Date(now()).toISOString();
+      localStorage.removeItem("confirmedAt");
+      render();
+      me.running_since = await api.start();
+    }
+  } catch (err) {
+    Object.assign(me, backup);
+    toast("저장 실패: " + errText(err));
+  } finally {
+    busy = false;
+    render();
+  }
+});
+
+$("breakBtn").addEventListener("click", async () => {
+  if (!me) return;
+  me.today_cnt++; me.total_cnt = +me.total_cnt + 1;
+  demonPet.burst(PURPLE, 18, "+1");
+  demonPet.shake();
+  render();
+  pendingBreaks++;
+  localStorage.setItem("pendingBreaks", pendingBreaks);
+  await flushing;                       // 보내는 중인 게 있으면 끝난 뒤
+  if (!(await flushBreaks())) toast("인터넷이 연결되면 집중깨기 기록을 다시 보낼게요");
+});
+
+$("endBtn").addEventListener("click", async () => {
+  if (!me) return;
+  if (me.running_since) {
+    try {
+      me.today_sec = todaySecOf(me); me.running_since = null;
+      await api.stop();
+      await refreshSummary();
+    } catch (err) { toast("저장 실패: " + errText(err)); return; }
+  }
+  render();
+  const sec = todaySecOf(me);
+  openModal(`<div class="dlg">
+    <h2>오늘의 기록</h2>
+    <p>${esc(seoulDay(now()))}<br>
+    공부시간: <b>${fmt(sec)}</b><br>
+    집중깨기: <b>${me.today_cnt}회</b><br>
+    공부몬 Lv.${dragonLevel(sec)} · 집중요괴 Lv.${demonLevel(+me.total_cnt)}</p>
+    <p>기록되었습니다. 수고했어요! 이제 창을 닫아도 돼요.</p>
+    <button class="btn gray" data-close>확인</button></div>`);
+});
+
+$("recBtn").addEventListener("click", () => me && openRecords({ id: me.id, nickname: me.nickname, isMe: true }));
+$("friendBtn").addEventListener("click", () => me && openFriends());
+$("menuBtn").addEventListener("click", () => me && openMenu());
+
+// ---------- 모달 ----------
+function openModal(html) {
+  liveUpdaters = [];
+  $("modalBody").innerHTML = html;
+  $("modal").classList.remove("hidden");
+  return $("modalBody");
+}
+function closeModal() {
+  liveUpdaters = [];
+  gapOpen = false;
+  $("modal").classList.add("hidden");
+  $("modalBody").innerHTML = "";
+}
+$("modalClose").addEventListener("click", closeModal);
+$("modal").addEventListener("click", e => {
+  if (e.target === $("modal") || e.target.hasAttribute("data-close")) closeModal();
+});
+
+// ---------- 오래 비웠을 때 확인 ----------
+let gapOpen = false;
+function checkLongGap(lastSeen) {
+  if (!me || !me.running_since || gapOpen) return;
+  const rs = runStartMs(me);
+  const confirmed = +localStorage.getItem("confirmedAt") || 0;
+  const ref = Math.max(rs, lastSeen || +localStorage.getItem("lastSeen") || 0, confirmed);
+  if (now() - ref < LONG_GAP_MS) return;
+  gapOpen = true;
+  const mins = Math.floor((now() - rs) / 60e3);
+  const body = openModal(`<div class="dlg">
+    <h2>계속 공부 중이었나요?</h2>
+    <p>${hm(rs)}에 시작해서 <b>${Math.floor(mins / 60)}시간 ${mins % 60}분</b>째 공부 중으로 되어 있어요.</p>
+    <button class="btn green" id="gapYes">네, 계속 공부 중이에요</button>
+    <button class="btn gray" id="gapNo">아니요, 끝난 시각을 입력할게요</button>
+    <div id="gapForm" class="hidden">
+      <p class="sub">실제로 공부를 끝낸 시각</p>
+      <input type="datetime-local" id="gapEnd" class="field">
+      <button class="btn indigo" id="gapSave">이 시각으로 기록</button>
+    </div></div>`);
+  const toLocalInput = ms => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60e3); return d.toISOString().slice(0, 16); };
+  const end = $("gapEnd");
+  end.min = toLocalInput(rs); end.max = toLocalInput(now());
+  end.value = toLocalInput(Math.max(rs, Math.min(now(), lastSeen || now())));
+  const done = () => { gapOpen = false; closeModal(); };
+  $("gapYes").onclick = () => { localStorage.setItem("confirmedAt", Date.now()); done(); };
+  $("gapNo").onclick = () => $("gapForm").classList.remove("hidden");
+  $("gapSave").onclick = async () => {
+    const ms = new Date(end.value).getTime();
+    if (!ms) return;
+    try {
+      await api.stop(new Date(Math.min(Math.max(ms, rs), now())).toISOString());
+      await refreshSummary();
+      render();
+      toast("기록을 고쳤어요");
+      done();
+    } catch (err) { toast("저장 실패: " + errText(err)); }
+  };
+}
+
+// ---------- 기록 (그래프) ----------
+const yearCache = new Map();
+async function loadYear(uid, y, force) {
+  const key = uid + ":" + y;
+  if (!force && yearCache.has(key)) return yearCache.get(key);
+  const rows = await api.year(uid, y);
+  const map = {};
+  for (const r of rows) map[r.day] = [r.study_sec, r.break_cnt];
+  yearCache.set(key, map);
+  return map;
+}
+
+function openRecords(owner) {
+  const today = seoulDay(now());
+  let year = +today.slice(0, 4), month = +today.slice(5, 7), mode = "month";
+  const isMe = owner.isMe;
+  const fr = isMe ? null : friends.find(f => f.id === owner.id);
+  const body = openModal(`
+    <h2>${isMe ? "내 공부 기록" : esc(owner.nickname) + "님의 기록"}</h2>
+    ${fr ? `<div class="hero-pets"><div class="pet"><canvas class="pet-cv" id="hd"></canvas><div class="pname" id="hdn"></div></div>
+      <div class="pet"><canvas class="pet-cv" id="hm"></canvas><div class="pname" id="hmn"></div></div></div>
+      <p class="summary" id="frNow"></p>` : ""}
+    <div class="tabs" id="recTabs" style="margin:6px 0">
+      <button data-mode="month" class="on">월별</button><button data-mode="year">연도별</button></div>
+    <div class="nav"><button id="prev">◀</button><div class="ttl" id="ttl"></div><button id="next">▶</button></div>
+    <canvas class="chart" id="chart"></canvas>
+    <div class="summary" id="sum"></div>
+    <div class="detail" id="det"></div>
+    ${fr ? `<button class="btn gray wide" id="unfriend" style="margin-top:16px">친구 삭제</button>` : ""}`);
+
+  if (fr) {
+    const pd = new Pet($("hd"), "dragon"), pm = new Pet($("hm"), "demon");
+    const upd = t => {
+      const f = friends.find(x => x.id === owner.id) || fr;
+      const s = todaySecOf(f, t);
+      pd.level = dragonLevel(s); pd.running = !!f.running_since;
+      pm.level = demonLevel(+f.total_cnt);
+      $("hdn").textContent = `공부몬 Lv.${pd.level} · ${studyStage(pd.level)}`;
+      $("hmn").textContent = `집중요괴 Lv.${pm.level}`;
+      $("frNow").innerHTML = `<span class="dot ${f.running_since ? "on" : "off"}"></span>${f.running_since ? "지금 공부 중" : "쉬는 중"} · 오늘 ${fmt(s)} · 집중깨기 ${f.today_cnt}회`;
+    };
+    upd(now());
+    liveUpdaters.push(upd);
+    $("unfriend").onclick = async () => {
+      if (!confirm(`${owner.nickname}님을 친구에서 삭제할까요?`)) return;
+      try { await api.removeFriend(owner.id); await refreshSummary(); toast("친구를 삭제했어요"); openFriends(); }
+      catch (err) { toast(errText(err)); }
+    };
+  }
+
+  const chart = $("chart");
+  let hitTest = () => -1, hover = () => {}, click = () => {};
+
+  async function draw() {
+    for (const b of $("recTabs").children) b.classList.toggle("on", b.dataset.mode === mode);
+    $("ttl").textContent = mode === "month" ? `${year}년 ${month}월` : `${year}년`;
+    $("det").textContent = "불러오는 중…";
+    let map;
+    try { map = { ...(await loadYear(owner.id, year, isMe)) }; }
+    catch (err) { $("det").textContent = "불러오기 실패: " + errText(err); return; }
+    if (!body.isConnected) return;
+    // 오늘 실시간 값 반영
+    const who = isMe ? me : friends.find(f => f.id === owner.id);
+    if (who && today.startsWith(year + "-")) map[today] = [Math.floor(todaySecOf(who)), who.today_cnt];
+
+    let labels, secs, cnts, hi, valueText, days = null;
+    if (mode === "month") {
+      const n = new Date(year, month, 0).getDate();
+      const keys = Array.from({ length: n }, (_, i) => `${year}-${pad(month)}-${pad(i + 1)}`);
+      secs = keys.map(k => (map[k] || [0, 0])[0]);
+      cnts = keys.map(k => (map[k] || [0, 0])[1]);
+      labels = keys.map((_, i) => String(i + 1));
+      hi = keys.indexOf(today);
+      valueText = h => h.toFixed(1);
+      hover = i => { $("det").textContent = `${month}월 ${i + 1}일 — 공부 ${fmt(secs[i])} · 집중깨기 ${cnts[i]}회`; };
+      click = hover;
+    } else {
+      secs = Array(12).fill(0); cnts = Array(12).fill(0); days = Array(12).fill(0);
+      for (const [k, [s, c]] of Object.entries(map)) {
+        const i = +k.slice(5, 7) - 1;
+        secs[i] += s; cnts[i] += c; if (s > 0) days[i]++;
+      }
+      labels = Array.from({ length: 12 }, (_, i) => `${i + 1}월`);
+      hi = today.startsWith(year + "-") ? +today.slice(5, 7) - 1 : -1;
+      valueText = h => h >= 10 ? `${Math.round(h)}h` : `${h.toFixed(1)}h`;
+      hover = i => { $("det").textContent = `${i + 1}월 — 공부 ${fmt(secs[i])} · ${days[i]}일 · 집중깨기 ${cnts[i]}회 (누르면 일별 보기)`; };
+      click = i => { month = i + 1; mode = "month"; draw(); };
+    }
+    const total = secs.reduce((a, b) => a + b, 0);
+    const studied = mode === "month" ? secs.filter(s => s > 0).length : days.reduce((a, b) => a + b, 0);
+    $("sum").innerHTML = `${mode === "month" ? "이번 달" : "올해"} 총 공부 <b>${fmt(total)}</b> · 공부한 날 ${studied}일<br>`
+      + `하루 평균 ${fmt(studied ? total / studied : 0)} · 집중깨기 ${cnts.reduce((a, b) => a + b, 0)}회`;
+    $("det").textContent = "막대를 누르면 자세히 볼 수 있어요";
+    hitTest = drawBars(chart, labels, secs, hi, valueText);
+  }
+
+  const xOf = e => e.clientX - chart.getBoundingClientRect().left;
+  chart.addEventListener("pointermove", e => { const i = hitTest(xOf(e)); if (i >= 0) hover(i); });
+  chart.addEventListener("click", e => { const i = hitTest(xOf(e)); if (i >= 0) click(i); });
+  $("recTabs").addEventListener("click", e => { if (e.target.dataset.mode) { mode = e.target.dataset.mode; draw(); } });
+  $("prev").onclick = () => { if (mode === "month") { if (--month < 1) { month = 12; year--; } } else year--; draw(); };
+  $("next").onclick = () => { if (mode === "month") { if (++month > 12) { month = 1; year++; } } else year++; draw(); };
+  draw();
+}
+
+// ---------- 친구 ----------
+function openFriends() {
+  const body = openModal(`
+    <h2>친구</h2>
+    <div class="mycode">
+      <div class="sub small">내 친구 코드 (친구에게 알려주세요)</div>
+      <div class="code" id="myCode">${esc(me.friend_code || "------")}</div>
+      <button class="btn gray" id="copyCode" style="padding:8px 14px;font-size:14px;margin-top:6px">코드 복사</button>
+    </div>
+    <div class="addrow">
+      <input id="fcode" class="field" maxlength="6" placeholder="친구 코드 입력" autocomplete="off">
+      <button class="btn teal" id="addF">추가</button>
+    </div>
+    <div class="flist" id="flist"></div>`);
+
+  $("copyCode").onclick = async () => {
+    try { await navigator.clipboard.writeText(me.friend_code); toast("복사했어요"); }
+    catch { toast("코드: " + me.friend_code); }
+  };
+  $("addF").onclick = async () => {
+    const code = $("fcode").value.trim().toUpperCase();
+    if (code.length !== 6) { toast("친구 코드 6자리를 입력해 주세요"); return; }
+    try {
+      const nick = await api.addFriend(code);
+      await refreshSummary();
+      toast(`${nick}님과 친구가 됐어요!`);
+      openFriends();
+    } catch (err) { toast(errText(err)); }
+  };
+
+  const list = $("flist");
+  if (!friends.length) {
+    list.innerHTML = `<div class="empty">아직 친구가 없어요.<br>친구에게 앱 링크와 내 코드를 보내 보세요!</div>`;
+    return;
+  }
+  const sorted = [...friends].sort((a, b) => (!!b.running_since - !!a.running_since) || todaySecOf(b) - todaySecOf(a));
+  for (const f of sorted) {
+    const card = document.createElement("div");
+    card.className = "fcard";
+    card.innerHTML = `<canvas></canvas><canvas></canvas>
+      <div><div class="fname">${esc(f.nickname)}</div><div class="sub small st"></div><div class="small lv"></div></div>`;
+    list.appendChild(card);
+    const [c1, c2] = card.querySelectorAll("canvas");
+    const pd = new Pet(c1, "dragon"), pm = new Pet(c2, "demon");
+    const st = card.querySelector(".st"), lvEl = card.querySelector(".lv");
+    const upd = t => {
+      const cur = friends.find(x => x.id === f.id) || f;
+      const s = todaySecOf(cur, t);
+      pd.level = dragonLevel(s); pd.running = !!cur.running_since;
+      pm.level = demonLevel(+cur.total_cnt);
+      st.innerHTML = `<span class="dot ${cur.running_since ? "on" : "off"}"></span>${cur.running_since ? "공부 중" : "쉬는 중"} · 오늘 ${fmt(s)}`;
+      lvEl.textContent = `공부몬 Lv.${pd.level} · 요괴 Lv.${pm.level} · 깨기 ${cur.today_cnt}회`;
+    };
+    upd(now());
+    liveUpdaters.push(upd);
+    card.onclick = () => openRecords({ id: f.id, nickname: f.nickname, isMe: false });
+  }
+}
+
+// ---------- 메뉴 ----------
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; });
+
+function openMenu() {
+  openModal(`
+    <h2>${esc(me.nickname)}님</h2>
+    <div class="menu-list">
+      <button class="btn indigo" id="mInstall">📲 앱으로 설치하기</button>
+      <button class="btn gray" id="mNick">닉네임 바꾸기</button>
+      <button class="btn gray" id="mImport">예전 PC 프로그램 기록 가져오기 (CSV)</button>
+      <input type="file" id="csvFile" accept=".csv,text/csv" class="hidden">
+      <button class="btn red" id="mLogout">로그아웃</button>
+    </div>
+    <div class="help hidden" id="installHelp">
+      <p><b>아이폰</b>: Safari로 이 페이지를 열고 아래 공유 버튼 → <b>홈 화면에 추가</b></p>
+      <p><b>안드로이드</b>: Chrome 오른쪽 위 ⋮ → <b>앱 설치</b> 또는 <b>홈 화면에 추가</b></p>
+      <p><b>PC</b>: Chrome/Edge 주소창 오른쪽의 설치 아이콘 → <b>설치</b> (바탕화면 바로가기가 생겨요)</p>
+    </div>`);
+  $("mInstall").onclick = async () => {
+    if (installEvt) { installEvt.prompt(); installEvt = null; }
+    else $("installHelp").classList.remove("hidden");
+  };
+  $("mNick").onclick = async () => {
+    const n = prompt("새 닉네임 (1~20자)", me.nickname);
+    if (!n || !n.trim()) return;
+    try { await api.setNickname(n.trim()); await refreshSummary(); toast("닉네임을 바꿨어요"); closeModal(); }
+    catch (err) { toast(errText(err)); }
+  };
+  $("mImport").onclick = () => $("csvFile").click();
+  $("csvFile").onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const text = (await file.text()).replace(/^﻿/, "");
+    const rows = [];
+    for (const line of text.split(/\r?\n/).slice(1)) {
+      const f = line.split(",");
+      if (/^\d{4}-\d{2}-\d{2}$/.test(f[0]) && f.length >= 4)
+        rows.push({ day: f[0], study_sec: parseInt(f[2], 10) || 0, break_cnt: parseInt(f[3], 10) || 0 });
+    }
+    if (!rows.length) { toast("기록을 찾지 못했어요. study_log.csv 파일이 맞나요?"); return; }
+    try {
+      const n = await api.importDays(rows);
+      yearCache.clear();
+      await refreshSummary();
+      render();
+      toast(`${n}일치 기록을 가져왔어요`);
+      closeModal();
+    } catch (err) { toast("가져오기 실패: " + errText(err)); }
+  };
+  $("mLogout").onclick = async () => {
+    if (!confirm("로그아웃할까요?")) return;
+    if (me.running_since && !confirm("공부 타이머가 켜져 있어요. 그래도 로그아웃할까요? (타이머는 계속 돌아가요)")) return;
+    await api.signOut();
+    me = null; yearCache.clear();
+    showAuth();
+  };
+}
+
+// ---------- 앱 설치 / 자동 업데이트 ----------
+if ("serviceWorker" in navigator && location.protocol === "https:" && !DEMO) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+window.addEventListener("error", e => { if (DEMO) toast("오류: " + e.message, 8000); });
+boot();

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>공부 타이머</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1e1f26">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="공부 타이머">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="loading" class="screen center">불러오는 중…</div>
+
+<section id="auth" class="screen hidden">
+  <div class="auth-box">
+    <h1>공부 타이머</h1>
+    <p class="sub">공부몬을 키우고 친구와 기록을 나눠요</p>
+    <div class="tabs" id="authTabs">
+      <button type="button" data-tab="login" class="on">로그인</button>
+      <button type="button" data-tab="signup">회원가입</button>
+    </div>
+    <form id="authForm" autocomplete="on">
+      <input id="nick" class="hidden" placeholder="닉네임 (친구에게 보이는 이름)" maxlength="20">
+      <input id="email" type="email" placeholder="이메일" autocomplete="email" required>
+      <input id="pw" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password" minlength="6" required>
+      <button type="submit" class="btn indigo wide" id="authBtn">로그인</button>
+      <p id="authMsg" class="msg"></p>
+    </form>
+  </div>
+</section>
+
+<section id="main" class="screen hidden">
+  <header class="top">
+    <div>
+      <div id="date" class="date">—</div>
+      <div id="dateSrc" class="sub small"></div>
+    </div>
+    <button id="menuBtn" class="icon-btn" aria-label="메뉴">⋯</button>
+  </header>
+
+  <div id="bigTime" class="big">00:00:00</div>
+  <div id="subTime" class="sub">오늘 총 공부</div>
+
+  <div class="row">
+    <button id="startBtn" class="btn green">▶ 시작</button>
+    <button id="breakBtn" class="btn orange">☕ 집중깨기</button>
+  </div>
+  <div id="cntLbl" class="cnt">오늘 집중깨기 0회</div>
+
+  <div class="pets">
+    <div class="pet">
+      <canvas id="dragonCv" class="pet-cv"></canvas>
+      <div id="dragonName" class="pname" style="color:#81c784"></div>
+      <div class="bar"><i id="dragonBar" style="background:#81c784"></i></div>
+      <div id="dragonNext" class="sub small"></div>
+    </div>
+    <div class="pet">
+      <canvas id="demonCv" class="pet-cv"></canvas>
+      <div id="demonName" class="pname" style="color:#b39ddb"></div>
+      <div class="bar"><i id="demonBar" style="background:#b39ddb"></i></div>
+      <div id="demonNext" class="sub small"></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <button id="recBtn" class="btn indigo">📊 기록</button>
+    <button id="friendBtn" class="btn teal">👥 친구</button>
+  </div>
+  <button id="endBtn" class="btn red wide">사용 종료</button>
+</section>
+
+<div id="modal" class="modal hidden">
+  <div class="sheet">
+    <button class="close" id="modalClose" aria-label="닫기">✕</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="draw.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
