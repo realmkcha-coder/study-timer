@@ -157,18 +157,13 @@ async function refreshStatus() {
     }
     gameStatus = st;
     statusFast = st.outgoing.length > 0 || (st.live || []).length > 0 || quickWanted();
-    // 진행 중인 배틀 알림 (보고 있지 않을 때)
+    // 진행 중인 배틀이 있으면 바로 배틀 화면으로 (보고 있지 않을 때)
     const viewing = document.getElementById("btCv")?.dataset.bid;
-    const seenLive = new Set(JSON.parse(sessionStorage.getItem("seenLive") || "[]"));
-    for (const lv of st.live || []) {
-      if (String(lv.id) === viewing) continue;
-      const key = lv.id + (lv.my_turn ? ":t" : "");
-      if (seenLive.has(key)) continue;
-      seenLive.add(key);
-      sessionStorage.setItem("seenLive", JSON.stringify([...seenLive]));
+    const lv = (st.live || []).find(x => String(x.id) !== viewing);
+    if (lv && !battleLock && battleOpening !== lv.id) {
       if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
-      if (!modalOpen()) { showLivePopup(lv); break; }
-      toast(`⚔️ ${lv.vs}님과 배틀 중! ${lv.my_turn ? "다음 몬스터를 골라야 해요" : ""}`, 4000);
+      toast(`⚔️ ${lv.vs}님과 배틀이 시작됐어요! 배틀 화면으로 들어가요`, 3500);
+      playBattle(lv.id, lv.vs);
     }
     const badge = st.incoming.length + st.friend_reqs.length;
     $("arenaBadge").textContent = badge;
@@ -802,11 +797,18 @@ async function refreshPresence(force) {
   try { rememberPresence(await api.ranking()); } catch { /* 다음에 */ }
 }
 
+let battleOpening = null;     // 배틀 화면을 불러오는 중인 배틀 id (중복으로 열지 않게)
 async function playBattle(id, oppName) {
-  const body = openModal(`<h2>⚔️ 배틀</h2><div class="empty">불러오는 중…</div>`);
+  if (battleLock && battleLock !== id) return;
+  battleOpening = id;
+  const body = openModal(`<h2>⚔️ 배틀</h2><div class="empty">불러오는 중…</div>`, { battle: true });
   let b;
-  try { b = await api.battle(id); } catch (err) { body.innerHTML = `<div class="empty">${esc(errText(err))}</div>`; return; }
+  try { b = await api.battle(id); } catch (err) { battleOpening = null; body.innerHTML = `<div class="empty">${esc(errText(err))}</div>`; return; }
+  battleOpening = null;
   if (!body.isConnected) return;
+  // 진행 중인 배틀: 끝날 때까지 창 잠금
+  const liveBattle = b.status !== "done";
+  if (liveBattle) setBattleLock(id);
   const mySide = b.a === me.id ? 0 : b.b === me.id ? 1 : null;
   const names = mySide === 0 ? [me.nickname, oppName] : [oppName, me.nickname];
   const oppId = mySide === 0 ? b.b : b.a;
@@ -818,6 +820,7 @@ async function playBattle(id, oppName) {
     <div class="bmsg" id="btMsg"></div>
     <div id="btChoose" class="choose hidden"></div>
     <div class="row"><button class="btn gray" id="btFast">⏩ 2배속</button><button class="btn gray" id="btSkip">${b.status === "done" ? "결과 바로 보기" : "건너뛰기"}</button></div>
+    ${liveBattle ? `<p class="sub small center-t" id="btLockNote">🔒 배틀이 끝나면 자동으로 나가요</p>` : ""}
     <div id="btTeams" class="bteams hidden"></div>`;
   const cv = $("btCv");
   const alive = () => cv.isConnected;
@@ -827,7 +830,20 @@ async function playBattle(id, oppName) {
     $("btChoose").classList.add("hidden");
     $("btFast").classList.add("hidden");
     $("btSkip").textContent = "닫기";
-    $("btSkip").onclick = () => closeModal();
+    $("btSkip").onclick = () => closeModal(true);
+    if (liveBattle) {
+      // 끝난 배틀: 잠금 풀고 결과를 잠깐 보여 준 뒤 자동으로 나가기
+      if (battleLock === id) setBattleLock(null);
+      let left = 10;
+      const note = $("btLockNote");
+      const upd = () => {
+        if (!alive()) return clearInterval(exitTimer);
+        if (note) note.textContent = `${left}초 후 자동으로 나가요`;
+        $("btSkip").textContent = `나가기 (${left})`;
+        if (left-- <= 0) { clearInterval(exitTimer); closeModal(true); }
+      };
+      const exitTimer = setInterval(upd, 1000); upd();
+    }
     const tm = $("btTeams");
     tm.classList.remove("hidden");
     const rt = [[b.a_rating, b.a_delta, b.a_reward], [b.b_rating, b.b_delta, b.b_reward]];
@@ -914,7 +930,17 @@ async function playBattle(id, oppName) {
     onEnd: showTeams,
   });
   if (b.status !== "done") {
-    const iv = setInterval(() => { if (!alive() || view.done) return clearInterval(iv); if (view.idle) poll(); }, 2000);
+    let seenLen = view.log.length, lastProg = Date.now();
+    const iv = setInterval(() => {
+      if (!alive() || view.done) return clearInterval(iv);
+      if (view.idle) poll();
+      if (b.log.length !== seenLen) { seenLen = b.log.length; lastProg = Date.now(); }
+      // 안전장치: 3분 넘게 아무 진행이 없으면(연결 문제 등) 잠금 해제
+      if (battleLock === id && Date.now() - lastProg > 180e3) {
+        setBattleLock(null);
+        if ($("btLockNote")) $("btLockNote").textContent = "연결이 오래 멈췄어요. 닫고 나중에 다시 들어올 수 있어요";
+      }
+    }, 2000);
   }
   $("btFast").onclick = () => { view.speed = view.speed === 1 ? 2 : view.speed === 2 ? 4 : 1; $("btFast").textContent = `⏩ ${view.speed === 1 ? 2 : view.speed * 2}배속`; toast(`${view.speed}배속`); };
   $("btSkip").onclick = () => view.skip();

@@ -368,7 +368,7 @@ function showScreen(id) {
 let authMode = "login";
 function showAuth() {
   showScreen("auth");
-  closeModal();
+  closeModal(true);
 }
 $("authTabs").addEventListener("click", e => {
   const tab = e.target.dataset.tab;
@@ -684,19 +684,31 @@ $("boardBtn").addEventListener("click", () => me && openBoard());
 $("notice").addEventListener("click", () => openNotes());
 
 // ---------- 모달 ----------
-function openModal(html) {
+// 진행 중인 배틀 화면은 잠금: 닫기·다른 창 열기 불가, 배틀이 끝나면 자동으로 나감
+let battleLock = null;
+function setBattleLock(id) {
+  battleLock = id;
+  $("modalClose").classList.toggle("hidden", !!id);
+}
+function openModal(html, opts = {}) {
+  if (battleLock && !opts.battle) {
+    toast("⚔️ 배틀 중이에요. 배틀이 끝나면 자동으로 나가요");
+    return document.createElement("div");      // 화면에 안 붙는 빈 상자 (호출한 쪽은 그냥 무시됨)
+  }
   liveUpdaters = [];
   $("modalBody").innerHTML = html;
   $("modal").classList.remove("hidden");
   return $("modalBody");
 }
-function closeModal() {
+function closeModal(force) {
+  if (battleLock && force !== true) { toast("⚔️ 배틀 중에는 나갈 수 없어요. 끝나면 자동으로 나가요"); return; }
+  setBattleLock(null);
   liveUpdaters = [];
   gapOpen = false;
   $("modal").classList.add("hidden");
   $("modalBody").innerHTML = "";
 }
-$("modalClose").addEventListener("click", closeModal);
+$("modalClose").addEventListener("click", () => closeModal());
 $("modal").addEventListener("click", e => {
   if (e.target === $("modal") || e.target.hasAttribute("data-close")) closeModal();
 });
@@ -704,7 +716,7 @@ $("modal").addEventListener("click", e => {
 // ---------- 오래 비웠을 때 확인 ----------
 let gapOpen = false;
 function checkLongGap(lastSeen) {
-  if (!me || !me.running_since || gapOpen) return;
+  if (!me || !me.running_since || gapOpen || battleLock) return;   // 배틀 중엔 확인 창을 띄우지 않음
   const rs = runStartMs(me);
   const confirmed = +localStorage.getItem("confirmedAt") || 0;
   const ref = Math.max(rs, lastSeen || +localStorage.getItem("lastSeen") || 0, confirmed);
