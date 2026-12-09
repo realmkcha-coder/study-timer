@@ -499,7 +499,7 @@ async function openArena() {
       : u.req_got ? `<button class="btn teal sm" data-a="acc">친구 수락</button>`
       : u.req_sent ? `<span class="tag">신청됨</span>` : `<button class="btn gray sm" data-a="fr">＋친구</button>`;
     d.innerHTML = `<div class="rk">${medal}</div>
-      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : ""}</div>
+      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : ""}${u.is_me ? "" : presenceTag(u)}</div>
         <div class="sub small">${esc(u.bio || "")}</div></div>
       <div class="rwl"><b>${u.wins}</b>승 ${u.losses}패</div>
       <div class="ract">${u.is_me ? "" : `<button class="btn crimson sm" data-a="ch" ${u.can_fight ? "" : "disabled title='파이트권 없음'"}>⚔️</button>`}${fbtn}</div>`;
@@ -536,7 +536,7 @@ async function openProfile(u) {
   const r = rank.find(x => x.id === u.id) || u;
   const pos = rank.findIndex(x => x.id === u.id) + 1;
   const total = (+r.wins || 0) + (+r.losses || 0);
-  body.innerHTML = `<h2>👤 ${esc(r.nickname)}${ratingTag(r.rating, r.provisional)}</h2>
+  body.innerHTML = `<h2>👤 ${esc(r.nickname)}${ratingTag(r.rating, r.provisional)}${presenceTag(r)}</h2>
     <div class="pf-bio">${esc(r.bio || "자기소개가 없어요")}</div>
     <div class="pf-stat"><div><b>${r.rating ?? 1500}${r.provisional ? "?" : ""}</b><span>레이팅</span></div>
       <div><b>${r.wins || 0}승 ${r.losses || 0}패</b><span>전적</span></div>

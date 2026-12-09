@@ -60,7 +60,17 @@ function realApi() {
     if (error) throw error;
     return data;
   };
+  let token = null;     // 화면을 나갈 때 오프라인 신호를 바로 보내려고 보관
+  sb.auth.onAuthStateChange((ev, s) => { token = s ? s.access_token : null; });
   return {
+    ping: () => rpc("ping", { p_on: true }),
+    // 페이지가 닫혀도 전송되도록 keepalive 요청
+    pingOff() {
+      if (!token) return;
+      fetch(`${SUPABASE_URL}/rest/v1/rpc/ping`, { method: "POST", keepalive: true,
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_on: false }) }).catch(() => {});
+    },
     async session() { const { data } = await sb.auth.getSession(); return data.session; },
     onAuth(cb) { sb.auth.onAuthStateChange((ev, s) => cb(ev, s)); },
     // 닉네임 + PIN 가입: 이메일은 앱이 내부용으로 임의로 만듦 (메일은 보내지 않음)
@@ -82,7 +92,7 @@ function realApi() {
       if (error) throw error;
       return data;
     },
-    async signOut() { await sb.auth.signOut(); },
+    async signOut() { await rpc("ping", { p_on: false }).catch(() => {}); await sb.auth.signOut(); },
     serverNow: () => rpc("server_now"),
     ensureProfile: (nick, bio) => rpc("ensure_profile", { p_nickname: nick || null, p_bio: bio || "" }),
     setBio: b => rpc("set_bio", { p_bio: b }),
@@ -142,9 +152,9 @@ function realApi() {
 function demoApi() {
   const today = studyDay(Date.now());
   const users = [
-    { id: "me", nickname: "나", friend_code: "AB12CD", running_since: null, is_me: true, rating: 1562 },
-    { id: "f1", nickname: "민지", rating: 1684, running_since: new Date(Date.now() - 50 * 60e3).toISOString() },
-    { id: "f2", nickname: "준호", running_since: null },
+    { id: "me", nickname: "나", friend_code: "AB12CD", running_since: null, is_me: true, rating: 1562, online: true },
+    { id: "f1", nickname: "민지", rating: 1684, running_since: new Date(Date.now() - 50 * 60e3).toISOString(), online: true, last_seen: new Date().toISOString() },
+    { id: "f2", nickname: "준호", running_since: null, online: false, last_seen: new Date(Date.now() - 23 * 60e3).toISOString() },
   ];
   const days = {};
   let seed = 7;
@@ -162,7 +172,7 @@ function demoApi() {
   const total = id => Object.values(days[id]).reduce((a, r) => a + r.break_cnt, 0) + (id === "f2" ? 300 : 0);
   return {
     async session() { return { user: { id: "me", user_metadata: {} } }; },
-    onAuth() {}, async signOut() { location.search = ""; },
+    onAuth() {}, async signOut() { location.search = ""; }, async ping() {}, pingOff() {},
     async serverNow() { return new Date().toISOString(); },
     async summary() {
       return users.map(u => ({ ...u, today_sec: days[u.id][today]?.study_sec || 0,
@@ -241,10 +251,10 @@ function demoGame() {
     async quickLeave() {},
     async ranking() {
       return [
-        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true },
-        { id: "me", nickname: "나", bio: "하루 6시간 목표!", rating: 1562, wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true },
-        { id: "u9", nickname: "지섭", bio: "비스트 모드", rating: 1503, wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true },
-        { id: "f2", nickname: "준호", bio: "", rating: 1391, wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true },
+        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true, online: true },
+        { id: "me", nickname: "나", bio: "하루 6시간 목표!", rating: 1562, wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true, online: true },
+        { id: "u9", nickname: "지섭", bio: "비스트 모드", rating: 1503, wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true, last_seen: new Date(Date.now() - 3 * 3600e3).toISOString() },
+        { id: "f2", nickname: "준호", bio: "", rating: 1391, wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true, last_seen: new Date(Date.now() - 23 * 60e3).toISOString() },
         { id: "u8", nickname: "세민", bio: "샤코샤코", rating: 1438, provisional: true, wins: 0, losses: 1, monsters: 1, can_fight: true, req_sent: true },
       ];
     },
@@ -275,6 +285,9 @@ let busy = false;
 let dragonPet, demonPet;
 let liveUpdaters = [];    // 모달 안의 실시간 갱신 함수들
 
+// 온라인(앱 화면을 보는 중) / 최근 접속 표시 — 공부 중 표시와는 별개
+const presenceTag = u => !u ? "" : (u.is_me || u.online) ? `<span class="pres on">온라인</span>`
+  : u.last_seen ? `<span class="pres">${ago(u.last_seen)} 접속</span>` : "";
 const runStartMs = u => (u && u.running_since ? Date.parse(u.running_since) : null);
 function todaySecOf(u, t = now()) {
   if (!u) return 0;
@@ -498,11 +511,19 @@ function tick() {
     localStorage.setItem("lastSeen", Date.now());
     if (studyDay(t) !== summaryDay || Date.now() - summaryAt > REFRESH_MS) softRefresh();
     if (Date.now() - statusAt > (statusFast ? 5e3 : STATUS_MS)) refreshStatus();
+    if (Date.now() - pingAt > PING_MS) { pingAt = Date.now(); api.ping().catch(() => { pingAt = 0; }); }
     render();
   }
 }
+// 온라인 신호: 화면을 보는 동안 30초마다, 화면을 나가면 바로 오프라인
+const PING_MS = 30e3;
+let pingAt = 0;
 setInterval(tick, 250);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tick(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { pingAt = 0; tick(); }
+  else if (me) api.pingOff();
+});
+window.addEventListener("pagehide", () => { if (me) api.pingOff(); });
 
 // ---------- 버튼 ----------
 $("startBtn").addEventListener("click", async () => {
@@ -687,7 +708,7 @@ function openRecords(owner) {
       pm.level = demonLevel(+f.total_cnt);
       $("hdn").textContent = `공부몬 Lv.${pd.level} · ${studyStage(pd.level)}`;
       $("hmn").textContent = `집중요괴 Lv.${pm.level}`;
-      $("frNow").innerHTML = `<span class="dot ${f.running_since ? "on" : "off"}"></span>${f.running_since ? "지금 공부 중" : "쉬는 중"} · 오늘 ${fmt(s)} · 집중깨기 ${f.today_cnt}회`;
+      $("frNow").innerHTML = `${presenceTag(f)} <span class="dot ${f.running_since ? "on" : "off"}"></span>${f.running_since ? "지금 공부 중" : "쉬는 중"} · 오늘 ${fmt(s)} · 집중깨기 ${f.today_cnt}회`;
     };
     upd(now());
     liveUpdaters.push(upd);
@@ -788,18 +809,22 @@ function openFriends() {
     list.innerHTML = `<div class="empty">아직 친구가 없어요.<br>친구에게 앱 링크와 내 코드를 보내 보세요!</div>`;
     return;
   }
-  const sorted = [...friends].sort((a, b) => (!!b.running_since - !!a.running_since) || todaySecOf(b) - todaySecOf(a));
+  const sorted = [...friends].sort((a, b) => (!!b.running_since - !!a.running_since) || (!!b.online - !!a.online)
+    || todaySecOf(b) - todaySecOf(a));
   for (const f of sorted) {
     const card = document.createElement("div");
     card.className = "fcard";
     card.innerHTML = `<canvas></canvas><canvas></canvas>
-      <div><div class="fname">${esc(f.nickname)}${ratingTag(f.rating, f.provisional)}</div><div class="sub small st"></div><div class="small lv"></div></div>`;
+      <div><div class="fname">${esc(f.nickname)}${ratingTag(f.rating, f.provisional)}<span class="prs"></span></div><div class="sub small st"></div><div class="small lv"></div></div>`;
     list.appendChild(card);
     const [c1, c2] = card.querySelectorAll("canvas");
     const pd = new Pet(c1, "dragon"), pm = new Pet(c2, "demon");
-    const st = card.querySelector(".st"), lvEl = card.querySelector(".lv");
+    const st = card.querySelector(".st"), lvEl = card.querySelector(".lv"), prs = card.querySelector(".prs");
+    let prsHtml = null;
     const upd = t => {
       const cur = friends.find(x => x.id === f.id) || f;
+      const ph = presenceTag(cur);
+      if (ph !== prsHtml) prs.innerHTML = prsHtml = ph;
       const s = todaySecOf(cur, t);
       pd.level = dragonLevel(s); pd.running = !!cur.running_since;
       pm.level = demonLevel(+cur.total_cnt);

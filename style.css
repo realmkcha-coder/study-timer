@@ -211,6 +211,10 @@ html, body { touch-action: manipulation; }
 /* 레이팅 */
 .rating { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; background: #2f3a5a; color: #90caf9;
   font-size: 12px; font-weight: bold; vertical-align: 1px; font-family: Consolas, monospace; }
+.pres { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: normal; color: #8a8fa3; vertical-align: 1px; white-space: nowrap; }
+.pres::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #5c6070; margin-right: 4px; vertical-align: 1px; }
+.pres.on { color: #69f0ae; }
+.pres.on::before { background: #00e676; box-shadow: 0 0 4px #00e676; }
 .delta { font-size: 12px; font-weight: bold; } .delta.up { color: #81c784; } .delta.down { color: #ef9a9a; }
 
 /* 사용법 */
