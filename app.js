@@ -120,6 +120,8 @@ function realApi() {
     advanceOverdue: () => rpc("advance_overdue"),
     setReferrer: code => rpc("set_referrer", { p_code: code }),
     setTitle: t => rpc("set_title", { p_title: t }),
+    gachaPull: n => rpc("gacha_pull", { p_n: n }),
+    enhance: (id, star) => rpc("enhance", { p_monster: id, p_star: star }),
     referralCount: uid => rpc("referral_count", { p_uid: uid }),
     exchange: (kind, n) => rpc("exchange", { p_kind: kind, p_n: n }),
     wallet: () => rpc("my_wallet"),
@@ -206,9 +208,9 @@ function demoApi() {
 function demoGame() {
   const mons = [
     { id: 1, name: "불꽃화공이", type: 9, atk: 400, def: 200, tec: 250, rage: 150 },
-    { id: 2, name: "물비스트", type: 10, atk: 250, def: 350, tec: 200, rage: 200 },
+    { id: 2, name: "물비스트", type: 10, atk: 250, def: 350, tec: 200, rage: 200, star: 3 },
     { id: 3, name: "샤코드래곤", type: 15, atk: 300, def: 200, tec: 300, rage: 200 },
-    { id: 4, name: "냥벨", type: 13, atk: 200, def: 250, tec: 250, rage: 300 },
+    { id: 4, name: "냥벨", type: 13, atk: 200, def: 250, tec: 250, rage: 300, star: 5 },
     { id: 5, name: "포닉스", type: 17, atk: 250, def: 250, tec: 250, rage: 250 },
   ];
   const foe = [
@@ -228,7 +230,7 @@ function demoGame() {
   const liveView = () => ({ ...live, log: [...live.log], wait: lst.wait, winner: lst.w, status: lst.w === null ? "live" : "done",
     deadline: new Date(Date.now() + 20e3).toISOString(), now: new Date().toISOString() });
   battles[11] = live;
-  const wal = { tickets: 23, rice: 4, hetban: 1 };
+  const wal = { tickets: 23, rice: 4, hetban: 1, gacha: 100, enh: { 2: 2, 3: 1, 4: 0, 5: 0 } };
   const posts = [
     { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
     { id: 2, title: "다크모드 말고 라이트모드도 있으면 좋겠어요", body: "밤에는 좋은데 낮에 잘 안 보여요", nickname: "준호", created_at: new Date(Date.now() - 86400e3).toISOString(), comment_cnt: 0, mine: false },
@@ -262,6 +264,14 @@ function demoGame() {
     async wallet() { return { ...wal, referral_cnt: 4, referral_hetban: 1, referred_by: "민지", title: wal.title || null,
       titles: ["뉴비"], newbie_until: new Date(Date.now() + 9 * 86400e3).toISOString() }; },
     async setReferrer() { return { ok: true }; }, async referralCount() { return 4; },
+    async gachaPull(n) {
+      if (wal.gacha < n) throw new Error("가챠권이 부족해요");
+      wal.gacha -= n;
+      const results = Array.from({ length: n }, () => { const r = Math.random(); return r < 0.001 ? 5 : r < 0.011 ? 4 : r < 0.041 ? 3 : r < 0.091 ? 2 : 0; });
+      for (const s of results) if (s) wal.enh[s]++;
+      return { results, wallet: { ...wal, enh: { ...wal.enh } } };
+    },
+    async enhance(id, s) { const m = mons.find(x => x.id === id); if (!wal.enh[s]) throw new Error(`${s}성 강화권이 없어요`); wal.enh[s]--; m.star = s; },
     async setTitle(t) { wal.title = t; if (typeof me !== "undefined" && me) me.title = t; },
     async richRanking() {
       return [
@@ -555,7 +565,8 @@ function render(first = false) {
     const toNext = STUDY_LEVEL_SEC - Math.floor(sec) % STUDY_LEVEL_SEC;
     const brk = 100 - me.today_cnt % 100;
     $("ticketLbl").innerHTML = `🎫 파이트권 <b>${gameStatus.tickets}</b>장${gameStatus.rice != null
-        ? ` · 🌾 쌀 <b>${gameStatus.rice}</b> · 🍚 햇반 <b>${gameStatus.hetban}</b>` : ""}
+        ? ` · 🌾 쌀 <b>${gameStatus.rice}</b> · 🍚 햇반 <b>${gameStatus.hetban}</b>` : ""}${gameStatus.gacha != null
+        ? ` · 🎟️ 가챠권 <b>${gameStatus.gacha}</b>` : ""}
       <span class="sub small">· 공부 ${Math.ceil(toNext / 60)}분 더 → +10장 · 집중깨기 ${brk}회 더 → +1장</span>`
       + (quickWanted() ? `<div class="qline">⚡ 빠른 배틀 상대 찾는 중… <span class="sub small">앱을 켜 두세요</span></div>` : "");
   }

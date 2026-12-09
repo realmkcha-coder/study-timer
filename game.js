@@ -117,6 +117,7 @@ const GUIDE = [
   ["⚔️", "배틀", "<b>배틀 · 랭킹</b>에서 상대에게 도전 → 상대가 10분 안에 수락하면 서로 3마리씩 골라 자동 배틀! 둘 다 파이트권 1장을 써요. 도감에 3마리 이상 있어야 해요."],
   ["⚡", "빠른 배틀", "<b>배틀 · 랭킹</b>에서 빠른 배틀을 켜면, 켜 둔 사람끼리 레이팅이 비슷한 순서로 자동 매칭돼 바로 배틀이 시작돼요."],
   ["🔥", "상성", "타입 기술은 상성에 따라 2배·0.5배·0배. 도감의 <b>상성표</b>에서 확인하세요."],
+  ["🎰", "가챠 · 강화", "집중요괴 레벨업마다 5% 확률로 가챠권! <b>도감 → 가챠</b>에서 강화권(2~5성)을 뽑아 몬스터에 쓰면 스탯이 최대 ×2."],
   ["🎫", "배틀 보상", "이기면 파이트권 +4장! 나보다 레이팅이 높은 상대를 이기면 <b>언더독 배율</b>로 최대 +12장. 지면 1~2장 차감."],
   ["🏪", "교환소", "파이트권 10장 → 🌾 쌀 1개, 쌀 10개 → 🍚 햇반 1개. 햇반·쌀이 많을수록 <b>💰 부자 랭킹</b> 위로!"],
   ["🏆", "랭킹 · 친구", "모든 사용자의 전적이 랭킹에 나와요. 랭킹에서 바로 친구 신청, <b>👥 친구</b>에서 친구 코드로도 추가할 수 있어요."],
@@ -148,7 +149,12 @@ async function refreshStatus() {
     api.advanceOverdue().catch(() => {});      // 고를 시간이 지난 내 배틀은 자동 진행
     if (quickWanted()) await quickCheck(await api.quickPoll());
     const [st, w] = await Promise.all([api.status(), api.wallet().catch(() => null)]);
-    if (w) { st.rice = w.rice; st.hetban = w.hetban; }
+    if (w) {
+      st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha;
+      // 집중요괴 레벨업으로 가챠권을 얻었으면 알림
+      if (gameStatus?.gacha != null && w.gacha > gameStatus.gacha && !document.querySelector(".gres, #dxGacha"))
+        toast(`🎟️ 집중요괴 레벨업 보너스! 가챠권 +${w.gacha - gameStatus.gacha}장`, 4000);
+    }
     gameStatus = st;
     statusFast = st.outgoing.length > 0 || (st.live || []).length > 0 || quickWanted();
     // 진행 중인 배틀 알림 (보고 있지 않을 때)
@@ -299,9 +305,18 @@ async function loadDex(force) {
   return dexCache;
 }
 
+// 강화(별): 서버 star_mult 와 같은 배율. 배틀에서는 스탯 × 배율(소수점 버림)
+const STAR_MULT = { 1: 1, 2: 1.2, 3: 1.3, 4: 1.4, 5: 2 };
+const STAR_PROB = { 2: "5%", 3: "3%", 4: "1%", 5: "0.1%" };
+const starTag = s => `<span class="stars s${s || 1}">${"★".repeat(s || 1)}</span>`;
+const boosted = (m, k) => Math.floor(m[k] * (STAR_MULT[m.star || 1] || 1) + 1e-9);
+
 function statBars(m) {
-  return `<div class="sbars">${STAT_NAMES.map(([k, n, c]) =>
-    `<div class="sbar"><span>${n}</span><i><b style="width:${m[k] / 10}%;background:${c}"></b></i><em>${m[k]}</em></div>`).join("")}</div>`;
+  const up = (m.star || 1) > 1;
+  return `<div class="sbars">${STAT_NAMES.map(([k, n, c]) => {
+    const v = boosted(m, k);
+    return `<div class="sbar"><span>${n}</span><i><b style="width:${Math.min(v / 10, 100)}%;background:${c}"></b></i><em${up ? ' class="up"' : ""}>${v}</em></div>`;
+  }).join("")}</div>`;
 }
 
 async function openDex() {
@@ -314,21 +329,67 @@ async function openDex() {
       <button class="btn purple" id="dxNew" ${mons.length >= MAX_MONSTERS ? "disabled" : ""}>＋ 새 몬스터 만들기</button>
       <button class="btn gray" id="dxChart">상성표</button>
     </div>
+    <button class="btn gacha wide" id="dxGacha" style="margin-bottom:12px">🎰 가챠 · 강화권${gameStatus?.gacha != null ? ` (가챠권 ${gameStatus.gacha}장)` : ""}</button>
     ${mons.length < 3 ? `<p class="hint">배틀하려면 몬스터가 3마리 이상 있어야 해요.</p>` : ""}
     <div class="dex" id="dxList"></div>`;
   $("dxNew").onclick = () => openCreate();
   $("dxChart").onclick = () => openChart(openDex);
+  $("dxGacha").onclick = () => openGacha();
   const list = $("dxList");
   if (!mons.length) list.innerHTML = `<div class="empty">아직 몬스터가 없어요.<br>첫 몬스터를 만들어 보세요!</div>`;
   for (const m of mons) {
     const card = document.createElement("div");
     card.className = "mcard";
-    card.innerHTML = `<canvas></canvas><div class="mname">${esc(m.name)}</div>
+    card.innerHTML = `<canvas></canvas><div class="mname">${esc(m.name)}</div>${starTag(m.star)}
       <div class="mtype">${typeBadge(m.type)} ${esc(typeName(m.type))}</div>${statBars(m)}`;
+    if ((m.star || 1) > 1) card.classList.add("star" + m.star);
     list.appendChild(card);
     monIcon(card.querySelector("canvas"), m.type);
     card.onclick = () => openMonster(m);
   }
+}
+
+// ---------- 가챠 ----------
+async function openGacha() {
+  const body = openModal(`<h2>🎰 가챠</h2><div class="empty">불러오는 중…</div>`);
+  let w;
+  try { w = await api.wallet(); } catch (err) { body.innerHTML = `<h2>🎰 가챠</h2><div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  const draw = (results) => {
+    const enh = w.enh || {};
+    const all = Math.min(w.gacha, 100);
+    body.innerHTML = `<h2>🎰 가챠</h2>
+      <div class="wallet-big"><div><span>🎟️</span><b>${w.gacha}</b>가챠권</div>
+        ${[2, 3, 4, 5].map(s => `<div>${starTag(s)}<b>${enh[s] || 0}</b>${s}성 강화권</div>`).join("")}</div>
+      ${results ? `<div class="gres">${results.map((s, i) => `<div class="gcell ${s ? "s" + s : "miss"}" style="animation-delay:${Math.min(i, 30) * 60}ms">${s ? starTag(s) : "꽝"}</div>`).join("")}</div>
+        <p class="center-t small">${results.some(s => s) ? `🎉 ${[5, 4, 3, 2].filter(s => results.includes(s)).map(s => `${s}성 ${results.filter(x => x === s).length}장`).join(" · ")} 획득!` : "아쉽게도 모두 꽝…"}</p>` : ""}
+      <div class="row" style="margin:10px 0">
+        <button class="btn gacha" data-n="1" ${w.gacha < 1 ? "disabled" : ""}>1번 뽑기</button>
+        <button class="btn gacha" data-n="10" ${w.gacha < 10 ? "disabled" : ""}>10번 뽑기</button>
+        <button class="btn gray" data-n="${all}" ${all < 2 ? "disabled" : ""}>${all > 1 ? `${all}번 한꺼번에` : "한꺼번에"}</button>
+      </div>
+      <div class="note small"><b>확률</b> · 2성 ${STAR_PROB[2]} · 3성 ${STAR_PROB[3]} · 4성 ${STAR_PROB[4]} · 5성 ${STAR_PROB[5]} · 나머지 꽝<br>
+        <b>강화 배율</b> · 2성 ×1.2 · 3성 ×1.3 · 4성 ×1.4 · 5성 ×2 (모든 스탯)<br>
+        강화권은 도감에서 몬스터를 눌러 써요. 되돌릴 수 없고, 놓아주면 강화도 사라져요.<br>
+        가챠권은 집중요괴가 1레벨 오를 때마다(집중깨기 100회마다) 5% 확률로 얻어요.</div>
+      <button class="btn gray wide" id="gcBack">← 도감으로</button>`;
+    $("gcBack").onclick = () => openDex();
+    body.querySelectorAll("[data-n]").forEach(b => b.onclick = async () => {
+      const n = +b.dataset.n;
+      if (n < 1) return;
+      body.querySelectorAll("[data-n]").forEach(x => x.disabled = true);
+      try {
+        const r = await api.gachaPull(n);
+        w = r.wallet;
+        if (gameStatus) gameStatus.gacha = w.gacha;
+        const best = Math.max(...r.results);
+        if (best >= 4 && navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 300]);
+        if (best === 5) toast("🌟🌟 5성 강화권 당첨!! 🌟🌟", 5000);
+        draw(r.results); render();
+      } catch (err) { toast(errText(err)); draw(results); }
+    });
+  };
+  draw(null);
 }
 
 function typeLine(label, arr) {
@@ -337,10 +398,13 @@ function typeLine(label, arr) {
 }
 
 function openMonster(m) {
-  openModal(`<h2>${esc(m.name)}</h2>
+  const star = m.star || 1;
+  openModal(`<h2>${esc(m.name)} ${starTag(star)}</h2>
     <canvas class="mon-big" id="mbCv"></canvas>
     <div class="mtype center-t">${typeBadge(m.type, true)} <b>${esc(MON_TYPES[m.type])}</b> <span class="sub">(${TYPE_KIND[m.type]} 타입)</span></div>
     ${statBars(m)}
+    ${star > 1 ? `<p class="sub small center-t">${star}성 강화: 처음 스탯(공${m.atk} 방${m.def} 기${m.tec} 폭${m.rage}) × ${STAR_MULT[star]}</p>` : ""}
+    <div class="enh" id="mbEnh"></div>
     ${typeLine("내 기술이 잘 통함 →", strongVs(m.type))}
     ${typeLine("이 타입에게 약함 ←", weakTo(m.type))}
     <div class="row" style="margin-top:14px">
@@ -349,8 +413,28 @@ function openMonster(m) {
     </div>`);
   monIcon($("mbCv"), m.type);
   $("mbBack").onclick = () => openDex();
+  // 강화: 지금보다 높은 별의 강화권만
+  api.wallet().then(w => {
+    const el = $("mbEnh");
+    if (!el || !w || !w.enh) return;
+    const opts = [2, 3, 4, 5].filter(s => s > star);
+    if (!opts.length) { el.innerHTML = `<div class="sub small center-t">최고 등급(5성)이에요!</div>`; return; }
+    el.innerHTML = `<div class="sub small">⭐ 강화 (되돌릴 수 없어요)</div>` + opts.map(s =>
+      `<button class="btn ${w.enh[s] > 0 ? "gacha" : "gray"} sm" data-s="${s}" ${w.enh[s] > 0 ? "" : "disabled"}>${starTag(s)} ×${STAR_MULT[s]} (${w.enh[s]}장)</button>`).join("");
+    el.querySelectorAll("[data-s]").forEach(b => b.onclick = async () => {
+      const s = +b.dataset.s;
+      if (!confirm(`${m.name}에게 ${s}성 강화권을 쓸까요?\n스탯 ×${STAR_MULT[s]}\n\n⚠️ 되돌릴 수 없고, 나중에 놓아주면 강화도 같이 사라져요.`)) return;
+      try {
+        await api.enhance(m.id, s);
+        toast(`✨ ${m.name}이(가) ${s}성이 됐어요!`, 3500);
+        dexCache = null;
+        const mons = await loadDex(true);
+        openMonster(mons.find(x => x.id === m.id) || { ...m, star: s });
+      } catch (err) { toast(errText(err)); }
+    });
+  }, () => {});
   $("mbDel").onclick = async () => {
-    if (!confirm(`${m.name}을(를) 도감에서 삭제할까요? (지난 배틀 기록은 남아요)`)) return;
+    if (!confirm(`${m.name}을(를) 도감에서 삭제할까요? (지난 배틀 기록은 남아요)${star > 1 ? `\n\n⚠️ ${star}성 강화도 같이 사라져요!` : ""}`)) return;
     try { await api.deleteMonster(m.id); dexCache = null; toast("삭제했어요"); openDex(); refreshStatus(); }
     catch (err) { toast(errText(err)); }
   };
@@ -926,6 +1010,8 @@ function demoOpenGame(what) {
   if (what === "exchange") openExchange();
   if (what === "event") openEvent();
   if (what === "titles") openTitles();
+  if (what === "gacha") openGacha().then(() => setTimeout(() => document.querySelector('[data-n="10"]').click(), 200));
+  if (what === "monster5") loadDex().then(ms => openMonster(ms[1]));
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }
   if (what === "battle") playBattle(9, "민지");
   if (what === "live") playBattle(11, "민지");

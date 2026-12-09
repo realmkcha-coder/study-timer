@@ -100,6 +100,23 @@ html, body { touch-action: manipulation; }
 .notice.event { margin-top: 6px; background: linear-gradient(90deg, #5c2f3f, #4a3a24); border-color: #8a5a3a; }
 .ev-list { padding-left: 18px; line-height: 1.6; font-size: 14px; }
 .ev-me { background: #262833; border-radius: 10px; padding: 12px; margin: 10px 0; text-align: center; }
+/* 가챠 · 강화 */
+.stars { display: inline-block; font-size: 12px; letter-spacing: -1px; color: #9aa0b4; white-space: nowrap; }
+.stars.s2 { color: #81d4fa; } .stars.s3 { color: #b39ddb; } .stars.s4 { color: #ffb74d; }
+.stars.s5 { color: #ffd54f; text-shadow: 0 0 6px #ffab00; }
+.btn.gacha { background: linear-gradient(90deg, #8e24aa, #d81b60); color: #fff; }
+.mcard.star2 { border-color: #4fc3f7 !important; } .mcard.star3 { border-color: #9575cd !important; }
+.mcard.star4 { border-color: #ffa726 !important; box-shadow: 0 0 8px rgba(255, 167, 38, .35); }
+.mcard.star5 { border-color: #ffd54f !important; box-shadow: 0 0 12px rgba(255, 213, 79, .6); }
+.sbar em.up { color: #ffd54f; }
+.enh { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin: 8px 0; }
+.enh > div { width: 100%; text-align: center; }
+.gres { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 5px; margin: 8px 0; }
+.gcell { background: #262833; border-radius: 8px; padding: 10px 2px; text-align: center; font-size: 12px; color: #6b7083;
+  animation: gpop .35s ease-out both; }
+.gcell.s2 { background: #16323f; } .gcell.s3 { background: #2a2244; } .gcell.s4 { background: #3f2c12; }
+.gcell.s5 { background: #4a3c0c; box-shadow: 0 0 10px #ffd54f; }
+@keyframes gpop { from { transform: scale(.3) rotateY(90deg); opacity: 0; } to { transform: none; opacity: 1; } }
 .ttl-tag { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: bold;
   vertical-align: 1px; white-space: nowrap; }
 .ttl-tag.newbie { background: #1f3d2a; color: #8be9a8; border: 1px solid #2e6b43; }
