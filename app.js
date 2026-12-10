@@ -130,6 +130,8 @@ function realApi() {
     quickJoin: team => rpc("quick_join", { p_team: team }),
     quickPoll: () => rpc("quick_poll"),
     quickLeave: () => rpc("quick_leave"),
+    myAuto: () => rpc("my_auto"),
+    setAuto: (on, team) => rpc("set_auto", { p_on: on, p_team: team || null }),
     ranking: () => rpc("ranking"),
     recentBattles: uid => rpc("recent_battles", { p_uid: uid }),
     friendRequest: uid => rpc("send_friend_request", { p_to: uid }),
@@ -231,6 +233,7 @@ function demoGame() {
   const liveView = () => ({ ...live, log: [...live.log], wait: lst.wait, winner: lst.w, status: lst.w === null ? "live" : "done",
     deadline: new Date(Date.now() + 20e3).toISOString(), now: new Date().toISOString() });
   battles[11] = live;
+  const auto = { on: false, ids: [] };
   const wal = { tickets: 23, rice: 4, hetban: 1, gacha: 100, enh: { 2: 2, 3: 1, 4: 0, 5: 0 } };
   const posts = [
     { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
@@ -244,7 +247,7 @@ function demoGame() {
       return { tickets: wal.tickets, monsters: mons.length,
         rating: 1562, incoming: [{ id: 7, from: "민지", from_rating: 1684, from_id: "f1", at: new Date().toISOString() }],
         outgoing: [{ id: 8, to: "준호", to_id: "f2", at: new Date().toISOString() }],
-        results: [], live: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
+        auto: auto.on, results: [], auto_results: [], live: [], friend_reqs: [{ id: "u9", nickname: "지섭" }] };
     },
     async monsters() { return mons; },
     async createMonster(m) { mons.push({ ...m, id: mons.length + 10 }); return mons.length + 10; },
@@ -290,9 +293,11 @@ function demoGame() {
     async quickJoin() { return { on: true, since: new Date().toISOString(), waiting: 0 }; },
     async quickPoll() { return { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; },
     async quickLeave() {},
+    async myAuto() { return { on: auto.on, team: auto.ids.map(id => mons.find(m => m.id === id)).filter(Boolean) }; },
+    async setAuto(on, team) { if (team) auto.ids = team; if (on && auto.ids.length < 3) throw new Error("자동 배틀에 낼 3마리를 먼저 골라 주세요"); auto.on = on; return this.myAuto(); },
     async ranking() {
       return [
-        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, title: "인싸", wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true, online: true },
+        { id: "f1", nickname: "민지", bio: "의대 가자", rating: 1684, title: "인싸", auto: true, wins: 12, losses: 3, monsters: 6, can_fight: true, is_friend: true, online: true },
         { id: "me", nickname: "나", bio: "하루 6시간 목표!", rating: 1562, wins: 8, losses: 5, monsters: 5, can_fight: true, is_me: true, online: true },
         { id: "u9", nickname: "지섭", bio: "비스트 모드", rating: 1503, wins: 6, losses: 6, monsters: 3, can_fight: true, req_got: true, last_seen: new Date(Date.now() - 3 * 3600e3).toISOString() },
         { id: "f2", nickname: "준호", bio: "", rating: 1391, wins: 2, losses: 7, monsters: 4, can_fight: false, is_friend: true, last_seen: new Date(Date.now() - 23 * 60e3).toISOString() },

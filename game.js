@@ -159,7 +159,14 @@ async function refreshStatus() {
     statusFast = st.outgoing.length > 0 || (st.live || []).length > 0 || quickWanted();
     // 진행 중인 배틀이 있으면 바로 배틀 화면으로 (보고 있지 않을 때)
     const viewing = document.getElementById("btCv")?.dataset.bid;
-    const lv = (st.live || []).find(x => String(x.id) !== viewing);
+    const lv = (st.live || []).find(x => String(x.id) !== viewing && !x.auto);
+    // 자동 배틀로 누가 나에게 도전함 → 화면은 그대로 두고 알림만
+    const seenAuto = new Set(JSON.parse(sessionStorage.getItem("seenAutoLive") || "[]"));
+    for (const x of (st.live || []).filter(x => x.auto && !seenAuto.has(x.id))) {
+      seenAuto.add(x.id);
+      toast(`🤖 ${x.vs}님이 자동 배틀을 걸었어요! 등록한 3마리가 싸우는 중`, 4000);
+    }
+    sessionStorage.setItem("seenAutoLive", JSON.stringify([...seenAuto].slice(-100)));
     if (lv && !battleLock && battleOpening !== lv.id) {
       if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
       toast(`⚔️ ${lv.vs}님과 배틀이 시작됐어요! 배틀 화면으로 들어가요`, 3500);
@@ -188,6 +195,14 @@ async function refreshStatus() {
       localStorage.setItem("seenResults", JSON.stringify([...seenRes].slice(-200)));
       if (!modalOpen()) showResultPopup(newRes[newRes.length - 1]);
       else toast(`⚔️ ${newRes[0].vs}님과의 배틀 결과가 나왔어요`, 3500);
+    }
+    // 자동 배틀 결과 (내가 수비): 한 번만 알림
+    const autoRes = st.auto_results || [];
+    for (const r of autoRes) api.markSeen(r.id).catch(() => {});
+    if (autoRes.length) {
+      const won = autoRes.filter(r => r.won).length, last = autoRes[autoRes.length - 1];
+      if (autoRes.length === 1 && !modalOpen()) showAutoResultPopup(last);
+      else toast(`🤖 자동 배틀 ${autoRes.length}판: ${won}승 ${autoRes.length - won}패 (내 레이팅 ${last.rating ?? "-"})`, 4500);
     }
     render();
   } catch { /* 다음에 다시 */ }
@@ -253,6 +268,32 @@ function renderQuickBox() {
   }
 }
 
+// ---------- 자동 배틀 (켜 두면 누가 도전해도 수락 없이 바로 배틀) ----------
+async function renderAutoBox() {
+  const box = document.getElementById("aBox");
+  if (!box) return;
+  let a;
+  try { a = await api.myAuto(); } catch { box.innerHTML = ""; return; }
+  if (!box.isConnected) return;
+  const team = (a.team || []).map(m => `${typeBadge(m.type)}${esc(m.name)}${(m.star || 1) > 1 ? `<span class="auto-st">${m.star}★</span>` : ""}`).join(" · ");
+  box.className = "quick auto" + (a.on ? " on" : "");
+  box.innerHTML = `<div><b>🤖 자동 배틀 ${a.on ? "<span class='auto-on'>ON</span>" : "<span class='sub'>OFF</span>"}</b>
+      <div class="sub small">${a.on ? "누가 도전하면 수락 없이 바로 배틀! 쓰러지면 상성이 유리한 몬스터가 자동으로 나가요" : "켜 두면 도전 신청을 수락하지 않아도 등록한 3마리로 자동 배틀 (파이트권 1장)"}</div>
+      ${team ? `<div class="small auto-team">${team}</div>` : ""}</div>
+    <span class="auto-btns">${team ? `<button class="btn gray sm" id="aTeam">3마리 바꾸기</button>` : ""}
+      <button class="btn ${a.on ? "gray" : "crimson"} sm" id="aTog">${a.on ? "끄기" : "켜기"}</button></span>`;
+  const pick = on => pickTeam("🤖 자동 배틀에 낼 3마리 등록", async t => {
+    try { await api.setAuto(on, t); toast(on ? "🤖 자동 배틀을 켰어요!" : "3마리를 바꿨어요"); openArena(); }
+    catch (err) { toast(errText(err)); }
+  }, "첫 몬스터는 도전자의 첫 몬스터에게 상성이 가장 유리한 것으로, 쓰러지면 남은 몬스터 중 상성이 유리한 것으로 자동으로 나가요.", true);
+  $("aTog").onclick = async () => {
+    if (!a.on && !(a.team || []).length) return pick(true);
+    try { const r = await api.setAuto(!a.on); toast(r.on ? "🤖 자동 배틀을 켰어요!" : "자동 배틀을 껐어요"); renderAutoBox(); }
+    catch (err) { toast(errText(err)); if (!a.on) pick(true); }
+  };
+  if ($("aTeam")) $("aTeam").onclick = () => pick(a.on);
+}
+
 function showChallengePopup(c) {
   openModal(`<div class="dlg">
     <h2>⚔️ 배틀 신청!</h2>
@@ -277,6 +318,16 @@ function showLivePopup(lv) {
     <button class="btn crimson" id="lvGo">배틀 보러 가기</button>
     <button class="btn gray" data-close>나중에</button></div>`);
   $("lvGo").onclick = () => playBattle(lv.id, lv.vs);
+}
+
+function showAutoResultPopup(r) {
+  openModal(`<div class="dlg">
+    <h2>🤖 자동 배틀 결과</h2>
+    <p><b>${esc(r.vs)}</b>님이 자동 배틀을 걸어왔어요. 등록한 3마리가 <b>${r.won ? "이겼어요! 🎉" : "졌어요 😢"}</b></p>
+    ${r.rating != null ? `<p>내 레이팅 <b>${r.rating}</b> ${deltaTag(r.delta)} ${rewardTag(r.reward)}</p>` : ""}
+    <button class="btn crimson" id="arView">배틀 다시 보기</button>
+    <button class="btn gray" data-close>확인</button></div>`);
+  $("arView").onclick = () => playBattle(r.id, r.vs);
 }
 
 function showResultPopup(r) {
@@ -546,7 +597,7 @@ function openCreate() {
 }
 
 // 배틀에 낼 3마리 고르기 (누른 순서 = 나가는 순서)
-async function pickTeam(title, onPick, note = "") {
+async function pickTeam(title, onPick, note = "", auto = false) {
   const body = openModal(`<h2>${esc(title)}</h2><div class="empty">불러오는 중…</div>`);
   const mons = await loadDex(true).catch(() => []);
   if (!body.isConnected) return;
@@ -559,7 +610,7 @@ async function pickTeam(title, onPick, note = "") {
   const sel = [];
   body.innerHTML = `<h2>${esc(title)}</h2>
     ${note ? `<p class="small reward-note">${note}</p>` : ""}
-    <p class="sub small">3마리를 고르세요. <b>1번으로 고른 몬스터가 먼저 나가요.</b> 쓰러지면 남은 몬스터 중에서 다음 몬스터를 직접 골라요.</p>
+    <p class="sub small">3마리를 고르세요. ${auto ? "나가는 순서는 상성에 따라 자동으로 정해져요." : "<b>1번으로 고른 몬스터가 먼저 나가요.</b> 쓰러지면 남은 몬스터 중에서 다음 몬스터를 직접 골라요."}</p>
     <div class="dex" id="ptList"></div>
     <button class="btn crimson wide" id="ptGo" disabled style="margin-top:12px">이 3마리로 결정</button>`;
   const cards = [];
@@ -604,12 +655,19 @@ async function challengeUser(u) {
   if (u.monsters !== undefined && u.monsters < 3) { toast(`${u.nickname}님 도감에 몬스터가 3마리 미만이에요`); return; }
   pickTeam(`${u.nickname}님에게 도전! 내 3마리 고르기`, async team => {
     try {
-      await api.challenge(u.id, team);
+      const id = await api.challenge(u.id, team);
+      const st = await api.status().catch(() => null);
+      if (st && (st.live || []).some(x => x.id === id)) {      // 상대가 자동 배틀 켜 둠 → 바로 시작
+        toast(`🤖 ${u.nickname}님은 자동 배틀 중! 바로 배틀을 시작해요`, 3500);
+        playBattle(id, u.nickname);
+        refreshStatus();
+        return;
+      }
       toast(`도전장을 보냈어요! ${u.nickname}님이 10분 안에 수락하면 배틀이 시작돼요`, 4000);
       refreshStatus();
       openArena();
     } catch (err) { toast(errText(err)); }
-  }, rewardPreview(me.rating, u.rating));
+  }, (u.auto ? `🤖 <b>${esc(u.nickname)}</b>님은 자동 배틀을 켜 뒀어요. 수락 없이 바로 시작해요!<br>` : "") + rewardPreview(me.rating, u.rating));
 }
 
 async function sendFriendReq(u, btn) {
@@ -637,6 +695,7 @@ async function openArena() {
         <button class="btn teal sm" id="arEx">🏪 교환소</button><button class="btn gs sm" id="arGs">🏪 GS25</button></div>` : ""}
       ${st.monsters < 3 ? `<div class="hint">배틀하려면 도감에 3마리 이상 필요해요</div>` : ""}</div>
     <div id="qBox"></div>
+    <div id="aBox"></div>
     <div id="arIn"></div>
     <div class="tabs rtabs" id="arTabs"><button class="on" data-r="battle">🏆 배틀 랭킹</button><button data-r="rich">💰 부자 랭킹</button></div>
     <div class="sub small" id="arRankHint" style="margin-bottom:6px">레이팅 순 · 이름을 누르면 프로필</div>
@@ -645,6 +704,7 @@ async function openArena() {
     <h3 class="step">📜 내 배틀 기록</h3>
     <div id="arMine"></div>`;
   renderQuickBox();
+  renderAutoBox();
   // 받은 신청 / 보낸 신청 / 친구 신청
   const inbox = $("arIn");
   for (const c of st.incoming) {
@@ -685,7 +745,7 @@ async function openArena() {
       : u.req_got ? `<button class="btn teal sm" data-a="acc">친구 수락</button>`
       : u.req_sent ? `<span class="tag">신청됨</span>` : `<button class="btn gray sm" data-a="fr">＋친구</button>`;
     d.innerHTML = `<div class="rk">${medal}</div>
-      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${titleTag(u.title)}${ratingTag(u.rating, u.provisional)}${u.is_me ? " (나)" : ""}${u.is_me ? "" : presenceTag(u)}</div>
+      <div class="rinfo" data-a="pf"><div class="rname">${esc(u.nickname)}${titleTag(u.title)}${ratingTag(u.rating, u.provisional)}${u.auto ? `<span class="auto-tag" title="자동 배틀: 수락 없이 바로 배틀">🤖자동</span>` : ""}${u.is_me ? " (나)" : ""}${u.is_me ? "" : presenceTag(u)}</div>
         <div class="sub small">${esc(u.bio || "")}</div></div>
       <div class="rwl"><b>${u.wins}</b>승 ${u.losses}패</div>
       <div class="ract">${u.is_me ? "" : `<button class="btn crimson sm" data-a="ch" ${u.can_fight ? "" : "disabled title='파이트권 없음'"}>⚔️</button>`}${fbtn}</div>`;
@@ -1121,6 +1181,9 @@ function demoOpenGame(what) {
   if (what === "fdex") openFriendDex("f1", "민지");
   if (what === "gacha") openGacha().then(() => setTimeout(() => document.querySelector('[data-n="10"]').click(), 200));
   if (what === "monster5") loadDex().then(ms => openMonster(ms[1]));
+  if (what === "auto") api.setAuto(true, [1, 2, 3]).then(() => openArena());
+  if (what === "autopick") openArena().then(() => setTimeout(() => $("aTog").click(), 300));
+  if (what === "autores") showAutoResultPopup({ id: 9, vs: "민지", won: true, rating: 1576, delta: 14, reward: 5 });
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }
   if (what === "battle") playBattle(9, "민지");
   if (what === "live") playBattle(11, "민지");
