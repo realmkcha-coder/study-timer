@@ -105,6 +105,11 @@ html, body { touch-action: manipulation; }
 .stars.s2 { color: #81d4fa; } .stars.s3 { color: #b39ddb; } .stars.s4 { color: #ffb74d; }
 .stars.s5 { color: #ffd54f; text-shadow: 0 0 6px #ffab00; }
 .btn.gacha { background: linear-gradient(90deg, #8e24aa, #d81b60); color: #fff; }
+.btn.gs { background: linear-gradient(90deg, #0a7ce8, #19b5e6); color: #fff; }
+#arGs { margin-left: 4px; }
+.gs-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.gs-logo { font-weight: 900; font-size: 26px; letter-spacing: -0.5px; color: #0a7ce8; }
+.gs-item { border-left: 4px solid #19b5e6; }
 .mcard.star2 { border-color: #4fc3f7 !important; } .mcard.star3 { border-color: #9575cd !important; }
 .mcard.star4 { border-color: #ffa726 !important; box-shadow: 0 0 8px rgba(255, 167, 38, .35); }
 .mcard.star5 { border-color: #ffd54f !important; box-shadow: 0 0 12px rgba(255, 213, 79, .6); }

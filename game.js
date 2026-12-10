@@ -368,8 +368,10 @@ async function openGacha() {
         <b>강화 배율</b> · 2성 ×1.2 · 3성 ×1.3 · 4성 ×1.4 · 5성 ×2 (모든 스탯)<br>
         강화권은 도감에서 몬스터를 눌러 써요. 되돌릴 수 없고, 놓아주면 강화도 사라져요.<br>
         가챠권은 집중요괴가 1레벨 오를 때마다(집중깨기 100회마다) 5% 확률로 얻어요.</div>
+      <button class="btn gs wide" id="gcGs" style="margin-bottom:8px">🏪 GS25에서 가챠권 사기 (햇반 1개 → 50장)</button>
       <button class="btn gray wide" id="gcBack">← 도감으로</button>`;
     $("gcBack").onclick = () => openDex();
+    $("gcGs").onclick = () => openGS25(openGacha);
     body.querySelectorAll("[data-n]").forEach(b => b.onclick = async () => {
       const n = +b.dataset.n;
       if (n < 1) return;
@@ -632,7 +634,7 @@ async function openArena() {
   body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
     <div class="arena-top">🎫 파이트권 <b>${st.tickets}</b>장 · 📖 도감 <b>${st.monsters}</b>마리
       ${w ? `<div class="wallet">🌾 쌀 <b>${w.rice}</b> · 🍚 햇반 <b>${w.hetban}</b>
-        <button class="btn teal sm" id="arEx">🏪 교환소</button></div>` : ""}
+        <button class="btn teal sm" id="arEx">🏪 교환소</button><button class="btn gs sm" id="arGs">🏪 GS25</button></div>` : ""}
       ${st.monsters < 3 ? `<div class="hint">배틀하려면 도감에 3마리 이상 필요해요</div>` : ""}</div>
     <div id="qBox"></div>
     <div id="arIn"></div>
@@ -698,6 +700,7 @@ async function openArena() {
   });
   battleList($("arMine"), mine, me.nickname);
   if ($("arEx")) $("arEx").onclick = openExchange;
+  if ($("arGs")) $("arGs").onclick = () => openGS25(openArena);
   // 배틀 랭킹 / 부자 랭킹 탭
   let richLoaded = false;
   $("arTabs").onclick = async e => {
@@ -760,6 +763,36 @@ async function openExchange() {
       } catch (err) { toast(errText(err)); }
     });
     $("exBack").onclick = openArena;
+  };
+  draw();
+}
+
+// GS25 편의점: 햇반 1개 → 가챠권 50장 교환권
+async function openGS25(back) {
+  const head = `<div class="gs-head"><span class="gs-logo">GS25</span><span class="sub small">요괴마을점 · 24시간 영업</span></div>`;
+  const body = openModal(`${head}<div class="empty">불러오는 중…</div>`);
+  let w;
+  try { w = await api.wallet(); } catch (err) { body.innerHTML = `${head}<div class="empty">${esc(errText(err))}</div>`; return; }
+  if (!body.isConnected) return;
+  const draw = () => {
+    const max = Math.min(w.hetban, 1000);
+    body.innerHTML = `${head}
+      <div class="wallet-big"><div><span>🍚</span><b>${w.hetban}</b>햇반</div><div><span>🎟️</span><b>${w.gacha ?? 0}</b>가챠권</div></div>
+      <div class="exrow gs-item"><div><b>🎟️ 가챠권 50장 교환권</b><div class="sub small">🍚 햇반 1개 · 지금 최대 ${max}개</div></div>
+        <span><button class="btn gs sm" data-n="1" ${max < 1 ? "disabled" : ""}>1개</button><button class="btn gray sm" data-n="${max}" ${max < 2 ? "disabled" : ""}>전부</button></span></div>
+      <p class="sub small">⚠️ 바꾼 햇반은 돌려받을 수 없고, 부자 랭킹 재산도 그만큼 줄어요. 햇반은 교환소에서 쌀 10개로 만들 수 있어요.</p>
+      <button class="btn gray wide" id="gsBack">← 돌아가기</button>`;
+    body.querySelectorAll("[data-n]").forEach(b => b.onclick = async () => {
+      const n = +b.dataset.n;
+      if (n < 1 || !confirm(`햇반 ${n}개를 가챠권 ${n * 50}장으로 바꿀까요? 되돌릴 수 없어요.`)) return;
+      try {
+        w = await api.exchange("gacha", n);
+        toast(`🎟️ 가챠권 ${n * 50}장을 받았어요!`);
+        if (gameStatus) Object.assign(gameStatus, w);
+        render(); draw();
+      } catch (err) { toast(errText(err)); }
+    });
+    $("gsBack").onclick = () => back();
   };
   draw();
 }
@@ -1082,6 +1115,7 @@ function demoOpenGame(what) {
   if (what === "arena") openArena();
   if (what === "rich") openArena().then(() => $("arTabs").children[1].click());
   if (what === "exchange") openExchange();
+  if (what === "gs") openGS25(openArena);
   if (what === "event") openEvent();
   if (what === "titles") openTitles();
   if (what === "fdex") openFriendDex("f1", "민지");

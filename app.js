@@ -259,6 +259,7 @@ function demoGame() {
     async advanceBattle() { return false; }, async advanceOverdue() { return 0; },
     async exchange(kind, n) {
       if (kind === "rice") { if (wal.tickets < n * 10) throw new Error("파이트권이 부족해요 (쌀 1개 = 파이트권 10장)"); wal.tickets -= n * 10; wal.rice += n; }
+      else if (kind === "gacha") { if (wal.hetban < n) throw new Error("햇반이 부족해요 (가챠권 50장 = 햇반 1개)"); wal.hetban -= n; wal.gacha += n * 50; }
       else { if (wal.rice < n * 10) throw new Error("쌀이 부족해요 (햇반 1개 = 쌀 10개)"); wal.rice -= n * 10; wal.hetban += n; }
       return { ...wal };
     },
