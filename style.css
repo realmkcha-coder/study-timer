@@ -1,4 +1,4 @@
-﻿* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: #1e1f26; color: #f2f2f2;
   font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
 body { min-height: 100vh; min-height: 100dvh; }
@@ -121,6 +121,12 @@ html, body { touch-action: manipulation; }
   animation: gpop .35s ease-out both; }
 .gcell.s2 { background: #16323f; } .gcell.s3 { background: #2a2244; } .gcell.s4 { background: #3f2c12; }
 .gcell.s5 { background: #4a3c0c; box-shadow: 0 0 10px #ffd54f; }
+.gcell.combo { background: #3d1f14; color: #ff8a65; font-weight: 700; }
+.btn.combo { background: linear-gradient(90deg, #ff7043, #ffb300); color: #fff; }
+.combo-box { text-align: center; margin: -6px 0 10px; }
+.combo-box:empty { display: none; }
+.combo-on { color: #ff7043; font-weight: 700; }
+#breakBtn.combo-glow { box-shadow: 0 0 0 2px #ff7043, 0 0 16px #ff7043; animation: qpulse 1.2s ease-in-out infinite; }
 @keyframes gpop { from { transform: scale(.3) rotateY(90deg); opacity: 0; } to { transform: none; opacity: 1; } }
 .ttl-tag { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: bold;
   vertical-align: 1px; white-space: nowrap; }
@@ -199,8 +205,8 @@ html, body { touch-action: manipulation; }
 .wallet { margin-top: 6px; display: flex; justify-content: center; align-items: center; gap: 8px; }
 .rtabs { margin: 12px 0 6px; }
 .reward-note { background: #262833; border-radius: 8px; padding: 8px 10px; }
-.wallet-big { display: flex; gap: 8px; margin-bottom: 12px; }
-.wallet-big > div { flex: 1; background: #262833; border-radius: 10px; padding: 10px 4px; text-align: center; font-size: 12px; color: #9aa0b4; }
+.wallet-big { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.wallet-big > div { flex: 1 1 60px; background: #262833; border-radius: 10px; padding: 10px 4px; text-align: center; font-size: 12px; color: #9aa0b4; }
 .wallet-big span { display: block; font-size: 26px; }
 .wallet-big b { display: block; font-size: 20px; color: #ffd54f; }
 .exrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #262833;

@@ -117,7 +117,7 @@ const GUIDE = [
   ["⚔️", "배틀", "<b>배틀 · 랭킹</b>에서 상대에게 도전 → 상대가 10분 안에 수락하면 서로 3마리씩 골라 자동 배틀! 둘 다 파이트권 1장을 써요. 도감에 3마리 이상 있어야 해요."],
   ["⚡", "빠른 배틀", "<b>배틀 · 랭킹</b>에서 빠른 배틀을 켜면, 켜 둔 사람끼리 레이팅이 비슷한 순서로 자동 매칭돼 바로 배틀이 시작돼요."],
   ["🔥", "상성", "타입 기술은 상성에 따라 2배·0.5배·0배. 도감의 <b>상성표</b>에서 확인하세요."],
-  ["🎰", "가챠 · 강화", "집중요괴 레벨업마다 5% 확률로 가챠권! <b>도감 → 가챠</b>에서 강화권(2~5성)을 뽑아 몬스터에 쓰면 스탯이 최대 ×2."],
+  ["🎰", "가챠 · 강화", "집중요괴 레벨업마다 5% 확률로 가챠권! <b>도감 → 가챠</b>에서 강화권(2~5성)을 뽑아 몬스터에 쓰면 스탯이 최대 ×2. 10% 확률로 <b>🔥 콤보권</b>: 1시간 동안 집중깨기 1번 = 10회!"],
   ["🎫", "배틀 보상", "이기면 파이트권 +4장! 나보다 레이팅이 높은 상대를 이기면 <b>언더독 배율</b>로 최대 +12장. 지면 1~2장 차감."],
   ["🏪", "교환소", "파이트권 10장 → 🌾 쌀 1개, 쌀 10개 → 🍚 햇반 1개. 햇반·쌀이 많을수록 <b>💰 부자 랭킹</b> 위로!"],
   ["🏆", "랭킹 · 친구", "모든 사용자의 전적이 랭킹에 나와요. 랭킹에서 바로 친구 신청, <b>👥 친구</b>에서 친구 코드로도 추가할 수 있어요."],
@@ -150,7 +150,8 @@ async function refreshStatus() {
     if (quickWanted()) await quickCheck(await api.quickPoll());
     const [st, w] = await Promise.all([api.status(), api.wallet().catch(() => null)]);
     if (w) {
-      st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha;
+      st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; st.combo = w.combo || 0;
+      if ("combo_until" in w) setComboUntil(w.combo_until);
       // 집중요괴 레벨업으로 가챠권을 얻었으면 알림
       if (gameStatus?.gacha != null && w.gacha > gameStatus.gacha && !document.querySelector(".gres, #dxGacha"))
         toast(`🎟️ 집중요괴 레벨업 보너스! 가챠권 +${w.gacha - gameStatus.gacha}장`, 4000);
@@ -407,21 +408,24 @@ async function openGacha() {
     const all = Math.min(w.gacha, 100);
     body.innerHTML = `<h2>🎰 가챠</h2>
       <div class="wallet-big"><div><span>🎟️</span><b>${w.gacha}</b>가챠권</div>
-        ${[2, 3, 4, 5].map(s => `<div>${starTag(s)}<b>${enh[s] || 0}</b>${s}성 강화권</div>`).join("")}</div>
-      ${results ? `<div class="gres">${results.map((s, i) => `<div class="gcell ${s ? "s" + s : "miss"}" style="animation-delay:${Math.min(i, 30) * 60}ms">${s ? starTag(s) : "꽝"}</div>`).join("")}</div>
-        <p class="center-t small">${results.some(s => s) ? `🎉 ${[5, 4, 3, 2].filter(s => results.includes(s)).map(s => `${s}성 ${results.filter(x => x === s).length}장`).join(" · ")} 획득!` : "아쉽게도 모두 꽝…"}</p>` : ""}
+        ${[2, 3, 4, 5].map(s => `<div>${starTag(s)}<b>${enh[s] || 0}</b>${s}성 강화권</div>`).join("")}
+        <div><span>🔥</span><b>${w.combo || 0}</b>콤보권${w.combo ? `<button class="btn combo sm" id="gcCombo" style="margin-top:4px">쓰기</button>` : ""}</div></div>
+      ${results ? `<div class="gres">${results.map((s, i) => `<div class="gcell ${s > 1 ? "s" + s : s === 1 ? "combo" : "miss"}" style="animation-delay:${Math.min(i, 30) * 60}ms">${s > 1 ? starTag(s) : s === 1 ? "🔥콤보" : "꽝"}</div>`).join("")}</div>
+        <p class="center-t small">${results.some(s => s) ? `🎉 ${[5, 4, 3, 2, 1].filter(s => results.includes(s)).map(s => `${s === 1 ? "🔥콤보권" : s + "성"} ${results.filter(x => x === s).length}장`).join(" · ")} 획득!` : "아쉽게도 모두 꽝…"}</p>` : ""}
       <div class="row" style="margin:10px 0">
         <button class="btn gacha" data-n="1" ${w.gacha < 1 ? "disabled" : ""}>1번 뽑기</button>
         <button class="btn gacha" data-n="10" ${w.gacha < 10 ? "disabled" : ""}>10번 뽑기</button>
         <button class="btn gray" data-n="${all}" ${all < 2 ? "disabled" : ""}>${all > 1 ? `${all}번 한꺼번에` : "한꺼번에"}</button>
       </div>
-      <div class="note small"><b>확률</b> · 2성 ${STAR_PROB[2]} · 3성 ${STAR_PROB[3]} · 4성 ${STAR_PROB[4]} · 5성 ${STAR_PROB[5]} · 나머지 꽝<br>
+      <div class="note small"><b>확률</b> · 2성 ${STAR_PROB[2]} · 3성 ${STAR_PROB[3]} · 4성 ${STAR_PROB[4]} · 5성 ${STAR_PROB[5]} · 🔥콤보권 10% · 나머지 꽝<br>
+        <b>🔥 콤보권</b> · 쓰면 1시간 동안 집중깨기 1번 = 10회 (콤보 중에 또 쓰면 1시간 연장)<br>
         <b>강화 배율</b> · 2성 ×1.2 · 3성 ×1.3 · 4성 ×1.4 · 5성 ×2 (모든 스탯)<br>
         강화권은 도감에서 몬스터를 눌러 써요. 되돌릴 수 없고, 놓아주면 강화도 사라져요.<br>
         가챠권은 집중요괴가 1레벨 오를 때마다(집중깨기 100회마다) 5% 확률로 얻어요.</div>
       <button class="btn gs wide" id="gcGs" style="margin-bottom:8px">🏪 GS25에서 가챠권 사기 (햇반 1개 → 50장)</button>
       <button class="btn gray wide" id="gcBack">← 도감으로</button>`;
     $("gcBack").onclick = () => openDex();
+    if ($("gcCombo")) $("gcCombo").onclick = async () => { await useComboTicket(); try { w = await api.wallet(); } catch {} draw(results); };
     $("gcGs").onclick = () => openGS25(openGacha);
     body.querySelectorAll("[data-n]").forEach(b => b.onclick = async () => {
       const n = +b.dataset.n;
@@ -430,7 +434,7 @@ async function openGacha() {
       try {
         const r = await api.gachaPull(n);
         w = r.wallet;
-        if (gameStatus) gameStatus.gacha = w.gacha;
+        if (gameStatus) { gameStatus.gacha = w.gacha; gameStatus.combo = w.combo || 0; }
         const best = Math.max(...r.results);
         if (best >= 4 && navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 300]);
         if (best === 5) toast("🌟🌟 5성 강화권 당첨!! 🌟🌟", 5000);
@@ -653,6 +657,7 @@ async function challengeUser(u) {
   if (gameStatus && gameStatus.tickets < 1) { toast("파이트권이 없어요. 공부하거나 집중깨기로 모아 보세요"); return; }
   if (u.can_fight === false) { toast(`${u.nickname}님은 파이트권이 없어서 도전할 수 없어요`); return; }
   if (u.monsters !== undefined && u.monsters < 3) { toast(`${u.nickname}님 도감에 몬스터가 3마리 미만이에요`); return; }
+  const left = u.auto ? await api.autoLeft(u.id).catch(() => null) : null;
   pickTeam(`${u.nickname}님에게 도전! 내 3마리 고르기`, async team => {
     try {
       const id = await api.challenge(u.id, team);
@@ -663,11 +668,14 @@ async function challengeUser(u) {
         refreshStatus();
         return;
       }
-      toast(`도전장을 보냈어요! ${u.nickname}님이 10분 안에 수락하면 배틀이 시작돼요`, 4000);
+      toast(u.auto && left === 0 ? `🤖 오늘 ${u.nickname}님과 자동 배틀 3번을 다 해서 일반 도전장으로 보냈어요. 10분 안에 수락하면 시작돼요`
+        : `도전장을 보냈어요! ${u.nickname}님이 10분 안에 수락하면 배틀이 시작돼요`, 4500);
       refreshStatus();
       openArena();
     } catch (err) { toast(errText(err)); }
-  }, (u.auto ? `🤖 <b>${esc(u.nickname)}</b>님은 자동 배틀을 켜 뒀어요. 수락 없이 바로 시작해요!<br>` : "") + rewardPreview(me.rating, u.rating));
+  }, (u.auto ? (left === 0 ? `🤖 오늘 <b>${esc(u.nickname)}</b>님과 자동 배틀 3번을 다 했어요. 일반 도전장(수락 대기)으로 보내져요.<br>`
+      : `🤖 <b>${esc(u.nickname)}</b>님은 자동 배틀을 켜 뒀어요. 수락 없이 바로 시작해요!${left != null ? ` (오늘 남은 자동 배틀 <b>${left}</b>/3번)` : ""}<br>`) : "")
+    + rewardPreview(me.rating, u.rating));
 }
 
 async function sendFriendReq(u, btn) {
@@ -686,7 +694,7 @@ async function openArena() {
   try { [st, rank, mine, w] = await Promise.all([api.status(), api.ranking(), api.recentBattles(me.id), api.wallet().catch(() => null)]); }
   catch (err) { body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2><div class="empty">${esc(errText(err))}</div>`; return; }
   if (!body.isConnected) return;
-  if (w) { st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; }
+  if (w) { st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; st.combo = w.combo || 0; }
   gameStatus = st; render();
   rememberPresence(rank);
   body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
@@ -1181,7 +1189,13 @@ function demoOpenGame(what) {
   if (what === "fdex") openFriendDex("f1", "민지");
   if (what === "gacha") openGacha().then(() => setTimeout(() => document.querySelector('[data-n="10"]').click(), 200));
   if (what === "monster5") loadDex().then(ms => openMonster(ms[1]));
-  if (what === "auto") api.setAuto(true, [1, 2, 3]).then(() => openArena());
+  if (what === "combo") setTimeout(() => api.useCombo().then(w => {
+    localStorage.setItem("guideHidden", "1"); closeModal(true);
+    setComboUntil(w.combo_until); if (gameStatus) gameStatus.combo = w.combo;
+    for (let i = 0; i < 3; i++) pressBreak();
+    render();
+  }), 0);
+  if (what === "auto")api.setAuto(true, [1, 2, 3]).then(() => openArena());
   if (what === "autopick") openArena().then(() => setTimeout(() => $("aTog").click(), 300));
   if (what === "autores") showAutoResultPopup({ id: 9, vs: "민지", won: true, rating: 1576, delta: 14, reward: 5 });
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }

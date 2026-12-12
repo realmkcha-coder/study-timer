@@ -131,6 +131,7 @@ function realApi() {
     quickPoll: () => rpc("quick_poll"),
     quickLeave: () => rpc("quick_leave"),
     myAuto: () => rpc("my_auto"),
+    autoLeft: uid => rpc("auto_left", { p_target: uid }),
     setAuto: (on, team) => rpc("set_auto", { p_on: on, p_team: team || null }),
     ranking: () => rpc("ranking"),
     recentBattles: uid => rpc("recent_battles", { p_uid: uid }),
@@ -147,6 +148,7 @@ function realApi() {
     start: () => rpc("start_timer"),
     stop: end => rpc("stop_timer", { p_end: end || null }),
     addBreak: n => rpc("add_break", { p_n: n }),
+    useCombo: () => rpc("use_combo"),
     addFriend: code => rpc("add_friend", { p_code: code }),
     removeFriend: id => rpc("remove_friend", { p_friend: id }),
     setNickname: n => rpc("set_nickname", { p_nickname: n }),
@@ -234,7 +236,7 @@ function demoGame() {
     deadline: new Date(Date.now() + 20e3).toISOString(), now: new Date().toISOString() });
   battles[11] = live;
   const auto = { on: false, ids: [] };
-  const wal = { tickets: 23, rice: 4, hetban: 1, gacha: 100, enh: { 2: 2, 3: 1, 4: 0, 5: 0 } };
+  const wal = { tickets: 23, rice: 4, hetban: 1, gacha: 100, enh: { 2: 2, 3: 1, 4: 0, 5: 0 }, combo: 2, combo_until: null };
   const posts = [
     { id: 3, title: "배틀 너무 재밌어요", body: "타입 상성 공부하게 됨ㅋㅋ", nickname: "민지", created_at: new Date(Date.now() - 3600e3).toISOString(), comment_cnt: 2, mine: false },
     { id: 2, title: "다크모드 말고 라이트모드도 있으면 좋겠어요", body: "밤에는 좋은데 낮에 잘 안 보여요", nickname: "준호", created_at: new Date(Date.now() - 86400e3).toISOString(), comment_cnt: 0, mine: false },
@@ -273,11 +275,13 @@ function demoGame() {
       return [{ id: 31, name: "번개칩", type: 11, star: 4 }, { id: 32, name: "와인킹", type: 12, star: 2 },
         { id: 33, name: "빡준", type: 16, star: 1 }, { id: 34, name: "유령전전", type: 7, star: 1 }];
     },
+    async useCombo() { if (!wal.combo) throw new Error("콤보권이 없어요"); wal.combo--; wal.combo_until = new Date(Math.max(Date.now(), Date.parse(wal.combo_until || 0) || 0) + 3600e3).toISOString(); return { ...wal }; },
     async gachaPull(n) {
       if (wal.gacha < n) throw new Error("가챠권이 부족해요");
       wal.gacha -= n;
-      const results = Array.from({ length: n }, () => { const r = Math.random(); return r < 0.001 ? 5 : r < 0.011 ? 4 : r < 0.041 ? 3 : r < 0.091 ? 2 : 0; });
-      for (const s of results) if (s) wal.enh[s]++;
+      const results = Array.from({ length: n }, () => { const r = Math.random(); return r < 0.001 ? 5 : r < 0.011 ? 4 : r < 0.041 ? 3 : r < 0.091 ? 2 : r < 0.191 ? 1 : 0; });
+      wal.combo += results.filter(s => s === 1).length;
+      for (const s of results) if (s > 1) wal.enh[s]++;
       return { results, wallet: { ...wal, enh: { ...wal.enh } } };
     },
     async enhance(id, s) { const m = mons.find(x => x.id === id); if (!wal.enh[s]) throw new Error(`${s}성 강화권이 없어요`); wal.enh[s]--; m.star = s; },
@@ -293,6 +297,7 @@ function demoGame() {
     async quickJoin() { return { on: true, since: new Date().toISOString(), waiting: 0 }; },
     async quickPoll() { return { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; },
     async quickLeave() {},
+    async autoLeft() { return 2; },
     async myAuto() { return { on: auto.on, team: auto.ids.map(id => mons.find(m => m.id === id)).filter(Boolean) }; },
     async setAuto(on, team) { if (team) auto.ids = team; if (on && auto.ids.length < 3) throw new Error("자동 배틀에 낼 3마리를 먼저 골라 주세요"); auto.on = on; return this.myAuto(); },
     async ranking() {
@@ -327,6 +332,42 @@ let friends = [];         // 친구들 행
 let summaryDay = null;    // summary 를 받아온 날짜
 let summaryAt = 0;
 let pendingBreaks = +localStorage.getItem("pendingBreaks") || 0;
+// 🔥 콤보권: 쓰면 1시간 동안 집중깨기 1번 = 10회 (끝나는 시각은 서버 기준, 꺼져 있어도 기억)
+let comboUntil = +localStorage.getItem("comboUntil") || 0;
+const COMBO_MULT = 10;
+function setComboUntil(iso) {
+  comboUntil = iso ? Date.parse(iso) : 0;
+  localStorage.setItem("comboUntil", comboUntil);
+}
+function comboLeft() { return Math.max(0, comboUntil - now()); }
+function cntText() {
+  const left = comboLeft();
+  const mm = Math.floor(left / 60e3), ss = Math.floor(left / 1000) % 60;
+  return `오늘 집중깨기 ${me.today_cnt}회` + (left ? ` · <span class="combo-on">🔥 콤보 ×${COMBO_MULT} ${mm}:${String(ss).padStart(2, "0")}</span>` : "");
+}
+let comboBoxKey = "";
+function renderComboBox() {
+  const n = gameStatus?.combo || 0, on = comboLeft() > 0;
+  const key = `${n}|${on}`;
+  if (key === comboBoxKey) return;
+  comboBoxKey = key;
+  const box = $("comboBox");
+  box.innerHTML = n > 0 ? `<button class="btn combo sm" id="comboUse">🔥 콤보권 ${on ? "1시간 연장" : "쓰기"} (${n}장)</button>` : "";
+  if (n > 0) $("comboUse").onclick = useComboTicket;
+}
+async function useComboTicket() {
+  const on = comboLeft() > 0;
+  if (!confirm(on ? "콤보권을 1장 더 써서 1시간 연장할까요?" : "콤보권을 쓸까요? 1시간 동안 집중깨기 1번이 10회로 카운트돼요")) return;
+  try {
+    const w = await api.useCombo();
+    setComboUntil(w.combo_until);
+    if (gameStatus) gameStatus.combo = w.combo;
+    comboBoxKey = "";
+    toast(on ? "🔥 콤보 1시간 연장!" : "🔥 콤보 시작! 1시간 동안 집중깨기 ×10", 3500);
+    if (typeof demonPet !== "undefined") demonPet.levelUp("콤보 ×10!", "#ffb74d", "#ff7043");
+    render();
+  } catch (err) { toast(errText(err)); }
+}
 let busy = false;
 let dragonPet, demonPet;
 let liveUpdaters = [];    // 모달 안의 실시간 갱신 함수들
@@ -543,7 +584,9 @@ function render(first = false) {
   const sb = $("startBtn");
   sb.textContent = running ? "⏸ 정지" : "▶ 시작";
   sb.className = "btn " + (running ? "blue" : "green");
-  $("cntLbl").textContent = `오늘 집중깨기 ${me.today_cnt}회`;
+  $("cntLbl").innerHTML = cntText();
+  renderComboBox();
+  $("breakBtn").classList.toggle("combo-glow", comboLeft() > 0);
 
   // 공부몬
   const lv = dragonLevel(sec);
@@ -640,13 +683,14 @@ $("startBtn").addEventListener("click", async () => {
 let breakSendTimer = null;
 function pressBreak() {
   if (!me) return;
-  me.today_cnt++; me.total_cnt = +me.total_cnt + 1;
-  demonPet.burst(PURPLE, 12, "+1");
+  const n = comboLeft() > 0 ? COMBO_MULT : 1;
+  me.today_cnt += n; me.total_cnt = +me.total_cnt + n;
+  demonPet.burst(n > 1 ? "#ff7043" : PURPLE, n > 1 ? 20 : 12, "+" + n);
   demonPet.shake();
   if (navigator.vibrate) navigator.vibrate(12);
-  pendingBreaks++;
+  pendingBreaks += n;
   localStorage.setItem("pendingBreaks", pendingBreaks);
-  $("cntLbl").textContent = `오늘 집중깨기 ${me.today_cnt}회`;
+  $("cntLbl").innerHTML = cntText();
   clearTimeout(breakSendTimer);
   breakSendTimer = setTimeout(sendBreaks, 600);
 }
