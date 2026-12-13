@@ -148,12 +148,15 @@ async function refreshStatus() {
   try {
     api.advanceOverdue().catch(() => {});      // 고를 시간이 지난 내 배틀은 자동 진행
     if (quickWanted()) await quickCheck(await api.quickPoll());
+    // 🎁 선물함: 접속 후 한 번 확인 (지갑보다 먼저 받아서 바로 반영)
+    let gifts = [];
+    if (!giftChecked && api.claimGifts) { giftChecked = true; gifts = await api.claimGifts().catch(() => []) || []; }
     const [st, w] = await Promise.all([api.status(), api.wallet().catch(() => null)]);
     if (w) {
       st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; st.combo = w.combo || 0;
       if ("combo_until" in w) setComboUntil(w.combo_until);
       // 집중요괴 레벨업으로 가챠권을 얻었으면 알림
-      if (gameStatus?.gacha != null && w.gacha > gameStatus.gacha && !document.querySelector(".gres, #dxGacha"))
+      if (!gifts.length && gameStatus?.gacha != null && w.gacha > gameStatus.gacha && !document.querySelector(".gres, #dxGacha"))
         toast(`🎟️ 집중요괴 레벨업 보너스! 가챠권 +${w.gacha - gameStatus.gacha}장`, 4000);
     }
     gameStatus = st;
@@ -206,8 +209,18 @@ async function refreshStatus() {
       else toast(`🤖 자동 배틀 ${autoRes.length}판: ${won}승 ${autoRes.length - won}패 (내 레이팅 ${last.rating ?? "-"})`, 4500);
     }
     render();
+    if (gifts.length) showGiftPopup(gifts);
   } catch { /* 다음에 다시 */ }
   statusBusy = false;
+}
+
+let giftChecked = false;
+function showGiftPopup(gifts) {
+  const total = gifts.reduce((s, g) => s + (+g.gacha || 0), 0);
+  openModal(`<div class="dlg">
+    ${gifts.map(g => `<h2>${esc(g.title)}</h2><p>${esc(g.msg)}</p>`).join("")}
+    ${total ? `<p class="gift-amt">🎟️ 가챠권 <b>+${total}</b>장</p>` : ""}
+    <button class="btn" data-close>고마워요!</button></div>`);
 }
 
 // ---------- 빠른 배틀 (켠 사람끼리 자동 매칭) ----------
@@ -1197,6 +1210,7 @@ function demoOpenGame(what) {
   }), 0);
   if (what === "auto")api.setAuto(true, [1, 2, 3]).then(() => openArena());
   if (what === "autopick") openArena().then(() => setTimeout(() => $("aTog").click(), 300));
+  if (what === "gift") showGiftPopup([{ gacha: 500, title: "🐞 버그 제보 감사 선물", msg: "집중깨기 기록이 안 올라가던 버그와 파이트권이 음수가 되던 버그를 알려줘서 정말 고마워요! 덕분에 고칠 수 있었어요. 감사의 의미로 가챠권 500장을 드려요 🎁" }]);
   if (what === "autores") showAutoResultPopup({ id: 9, vs: "민지", won: true, rating: 1576, delta: 14, reward: 5 });
   if (what === "quick") { localStorage.setItem("quickOn", "1"); quickState = { on: true, since: new Date(Date.now() - 42e3).toISOString(), waiting: 0 }; render(); openArena(); }
   if (what === "battle") playBattle(9, "민지");

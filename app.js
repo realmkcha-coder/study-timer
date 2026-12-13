@@ -149,6 +149,7 @@ function realApi() {
     stop: end => rpc("stop_timer", { p_end: end || null }),
     addBreak: n => rpc("add_break", { p_n: n }),
     useCombo: () => rpc("use_combo"),
+    claimGifts: () => rpc("claim_gifts"),
     addFriend: code => rpc("add_friend", { p_code: code }),
     removeFriend: id => rpc("remove_friend", { p_friend: id }),
     setNickname: n => rpc("set_nickname", { p_nickname: n }),

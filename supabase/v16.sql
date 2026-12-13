@@ -32,3 +32,48 @@ $$;
 
 revoke execute on function public.tickets_of(uuid) from public, anon;
 grant execute on function public.tickets_of(uuid) to authenticated;
+
+
+-- ---------- 🎁 선물함: 접속하면 문구와 함께 받기 ----------
+create table if not exists public.gifts (
+  id bigserial primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  code text not null,                     -- 같은 선물을 두 번 넣지 않게
+  gacha int not null default 0,
+  title text not null,
+  msg text not null,
+  claimed_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (user_id, code)
+);
+alter table public.gifts enable row level security;   -- 직접 읽기/쓰기 금지 (함수로만)
+
+-- 안 받은 선물을 받고 지갑에 더함. 받은 선물 목록을 돌려줌
+create or replace function public.claim_gifts()
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare res jsonb;
+begin
+  if auth.uid() is null then return '[]'::jsonb; end if;
+  with g as (
+    update gifts set claimed_at = now()
+    where user_id = auth.uid() and claimed_at is null
+    returning gacha, title, msg
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('gacha', gacha, 'title', title, 'msg', msg)), '[]'::jsonb) into res from g;
+  update profiles set gacha = gacha + coalesce((select sum((x->>'gacha')::int) from jsonb_array_elements(res) x), 0)
+  where id = auth.uid();
+  return res;
+end $$;
+revoke execute on function public.claim_gifts() from public, anon;
+grant execute on function public.claim_gifts() to authenticated;
+
+-- 버그 제보 감사 선물: 저세민인데일민이라고불러주세요 님께 가챠권 500장
+insert into public.gifts(user_id, code, gacha, title, msg)
+select id, 'bugreport-2026-12-13', 500, '🐞 버그 제보 감사 선물',
+       '집중깨기 기록이 안 올라가던 버그와 파이트권이 음수가 되던 버그를 알려줘서 정말 고마워요! 덕분에 고칠 수 있었어요. 감사의 의미로 가챠권 500장을 드려요 🎁'
+from public.profiles where nickname = '저세민인데일민이라고불러주세요'
+on conflict (user_id, code) do nothing;
+
+-- 결과 확인: 아래에 1줄이 보이면 선물이 등록된 거예요
+select p.nickname, g.gacha, g.claimed_at from public.gifts g join public.profiles p on p.id = g.user_id
+where g.code = 'bugreport-2026-12-13';

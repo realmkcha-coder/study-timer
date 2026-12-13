@@ -299,3 +299,5 @@ textarea.field { resize: vertical; }
 .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   background: #333645; color: #fff; padding: 11px 18px; border-radius: 22px; font-size: 14px; z-index: 20;
   box-shadow: 0 4px 16px rgba(0,0,0,.4); max-width: 90vw; text-align: center; }
+
+.gift-amt { font-size: 1.3em; text-align: center; color: #ffca28; margin: 14px 0; }
