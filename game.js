@@ -698,7 +698,7 @@ async function openArena() {
   gameStatus = st; render();
   rememberPresence(rank);
   body.innerHTML = `<h2>⚔️ 배틀 · 랭킹</h2>
-    <div class="arena-top">🎫 파이트권 <b>${st.tickets}</b>장 · 📖 도감 <b>${st.monsters}</b>마리
+    <div class="arena-top">🎫 파이트권 ${tixHtml(st.tickets)} · 📖 도감 <b>${st.monsters}</b>마리
       ${w ? `<div class="wallet">🌾 쌀 <b>${w.rice}</b> · 🍚 햇반 <b>${w.hetban}</b>
         <button class="btn teal sm" id="arEx">🏪 교환소</button><button class="btn gs sm" id="arGs">🏪 GS25</button></div>` : ""}
       ${st.monsters < 3 ? `<div class="hint">배틀하려면 도감에 3마리 이상 필요해요</div>` : ""}</div>
@@ -812,7 +812,7 @@ async function openExchange() {
   const draw = () => {
     const maxRice = Math.floor(Math.max(w.tickets, 0) / 10), maxHet = Math.floor(w.rice / 10);
     body.innerHTML = `<h2>🏪 교환소</h2>
-      <div class="wallet-big"><div><span>🎫</span><b>${w.tickets}</b>파이트권</div><div><span>🌾</span><b>${w.rice}</b>쌀</div><div><span>🍚</span><b>${w.hetban}</b>햇반</div></div>
+      <div class="wallet-big"><div><span>🎫</span><b>${Math.max(w.tickets, 0)}</b>파이트권${w.tickets < 0 ? ` <span class="sub small">(빚 ${-w.tickets})</span>` : ""}</div><div><span>🌾</span><b>${w.rice}</b>쌀</div><div><span>🍚</span><b>${w.hetban}</b>햇반</div></div>
       <div class="exrow"><div><b>🎫 파이트권 10장 → 🌾 쌀 1개</b><div class="sub small">지금 최대 ${maxRice}개</div></div>
         <span><button class="btn teal sm" data-k="rice" data-n="1" ${maxRice < 1 ? "disabled" : ""}>1개</button><button class="btn gray sm" data-k="rice" data-n="${maxRice}" ${maxRice < 2 ? "disabled" : ""}>전부</button></span></div>
       <div class="exrow"><div><b>🌾 쌀 10개 → 🍚 햇반 1개</b><div class="sub small">지금 최대 ${maxHet}개</div></div>

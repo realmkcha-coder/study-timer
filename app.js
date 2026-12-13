@@ -539,6 +539,11 @@ async function refreshSummary() {
   if (me && pendingBreaks) { me.today_cnt += pendingBreaks; me.total_cnt = +me.total_cnt + pendingBreaks; }
 }
 
+// 파이트권 표시: 공부 끝 시각을 앞당겨서 이미 쓴 만큼 빚이 생기면 음수 대신 "0장 (빚 N장)"
+function tixHtml(t) {
+  return t < 0 ? `<b>0</b>장 <span class="sub small">(빚 ${-t}장)</span>` : `<b>${t}</b>장`;
+}
+
 let flushing = null;
 async function flushBreaks() {
   if (flushing) return flushing;
@@ -620,9 +625,10 @@ function render(first = false) {
 
   // 파이트권
   if (gameStatus) {
+    const tk = tixHtml(gameStatus.tickets);
     const toNext = STUDY_LEVEL_SEC - Math.floor(sec) % STUDY_LEVEL_SEC;
     const brk = 100 - me.today_cnt % 100;
-    $("ticketLbl").innerHTML = `🎫 파이트권 <b>${gameStatus.tickets}</b>장${gameStatus.rice != null
+    $("ticketLbl").innerHTML = `🎫 파이트권 ${tk}${gameStatus.rice != null
         ? ` · 🌾 쌀 <b>${gameStatus.rice}</b> · 🍚 햇반 <b>${gameStatus.hetban}</b>` : ""}${gameStatus.gacha != null
         ? ` · 🎟️ 가챠권 <b>${gameStatus.gacha}</b>` : ""}
       <span class="sub small">· 공부 ${Math.ceil(toNext / 60)}분 더 → +10장 · 집중깨기 ${brk}회 더 → +1장</span>`
