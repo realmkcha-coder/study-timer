@@ -220,7 +220,7 @@ function showGiftPopup(gifts) {
   openModal(`<div class="dlg">
     ${gifts.map(g => `<h2>${esc(g.title)}</h2><p>${esc(g.msg)}</p>`).join("")}
     ${total ? `<p class="gift-amt">🎟️ 가챠권 <b>+${total}</b>장</p>` : ""}
-    <button class="btn" data-close>고마워요!</button></div>`);
+    <button class="btn crimson" data-close>고마워요!</button></div>`);
 }
 
 // ---------- 빠른 배틀 (켠 사람끼리 자동 매칭) ----------
