@@ -543,12 +543,15 @@ let flushing = null;
 async function flushBreaks() {
   if (flushing) return flushing;
   if (!pendingBreaks) return true;
-  const n = pendingBreaks;
   flushing = (async () => {
     try {
-      await api.addBreak(n);
-      pendingBreaks -= n;
-      localStorage.setItem("pendingBreaks", pendingBreaks);
+      // 서버는 한 번에 1000회까지만 받으므로 나눠서 보냄 (콤보 ×10 으로 금방 넘음)
+      while (pendingBreaks > 0) {
+        const n = Math.min(pendingBreaks, 1000);
+        await api.addBreak(n);
+        pendingBreaks -= n;
+        localStorage.setItem("pendingBreaks", pendingBreaks);
+      }
       return true;
     } catch { return false; /* 다음에 다시 시도 */ }
     finally { flushing = null; }
