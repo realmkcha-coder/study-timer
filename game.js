@@ -913,13 +913,14 @@ async function openProfile(u) {
       <div><b>${total ? Math.round(r.wins / total * 100) : 0}%</b><span>승률</span></div><div><b>${pos || "-"}</b><span>랭킹</span></div></div>
     ${r.provisional ? `<p class="sub small" style="text-align:center">레이팅 뒤의 ?는 아직 판 수가 적어 정확하지 않다는 뜻이에요</p>` : ""}
     ${r.is_me ? "" : `<div class="row" style="margin:10px 0">
-      <button class="btn crimson" id="pfCh" ${r.can_fight ? "" : "disabled"}>⚔️ 도전하기</button>
+      ${pos ? `<button class="btn crimson" id="pfCh" ${r.can_fight ? "" : "disabled"}>⚔️ 도전하기</button>`
+            : `<div class="empty" style="flex:1;padding:8px">⛔ 배틀할 수 없는 사용자예요</div>`}
       ${r.is_friend ? "" : `<button class="btn teal" id="pfFr" ${r.req_sent ? "disabled" : ""}>${r.req_sent ? "신청됨" : r.req_got ? "친구 수락" : "＋ 친구 신청"}</button>`}</div>
-      <p class="small" style="text-align:center">${rewardPreview(me.rating, r.rating)}</p>
+      ${pos ? `<p class="small" style="text-align:center">${rewardPreview(me.rating, r.rating)}</p>` : ""}
       ${r.is_friend ? `<button class="btn purple wide" id="pfDex" style="margin-bottom:8px">📖 ${esc(r.nickname)}님의 도감 보기</button>` : ""}`}
     <h3 class="step">최근 배틀</h3><div id="pfList"></div>`;
   if (!r.is_me) {
-    $("pfCh").onclick = () => challengeUser(r);
+    if ($("pfCh")) $("pfCh").onclick = () => challengeUser(r);
     if ($("pfDex")) $("pfDex").onclick = () => openFriendDex(r.id, r.nickname, () => openProfile(r));
     if ($("pfFr")) $("pfFr").onclick = e => r.req_got
       ? api.respondFriend(r.id, true).then(() => { toast("친구가 됐어요!"); refreshSummary(); openProfile(r); }, err => toast(errText(err)))
