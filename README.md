@@ -21,3 +21,6 @@
 - `supabase/schema.sql` → `supabase/v2.sql` 순서로 Supabase SQL Editor에서 실행
 - `tools/battle_sim.py` — 배틀 엔진 밸런스 시뮬레이션 (서버 `battle_sim` 과 같은 계산)
 - 로컬 미리보기: `index.html?demo&open=dex|create|arena|battle|board|post|profile|menu|notes`
+
+## 기여하기
+포크해서 고치고 PR을 보내려면 [CONTRIBUTING.md](CONTRIBUTING.md) 를 먼저 읽어 주세요.
