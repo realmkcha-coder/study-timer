@@ -156,8 +156,9 @@ async function refreshStatus() {
       st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; st.combo = w.combo || 0;
       if ("combo_until" in w) setComboUntil(w.combo_until);
       if ("ban_until" in w) {
-        // 금지를 서버에 못 알렸으면 다시 알림 (서버 기록이 없다고 풀리지 않게)
-        if (!w.ban_until && banLeft() > 0) api.macroBan().then(x => x?.ban_until && setBanUntil(x.ban_until)).catch(() => {});
+        // 금지를 서버에 못 알렸으면 다시 알림. 이미 알렸는데 서버가 없다고 하면 → 관리자가 풀어준 것 → 앱도 풂
+        if (!w.ban_until && banLeft() > 0 && localStorage.getItem("banReported") === "0")
+          api.macroBan().then(x => { localStorage.setItem("banReported", "1"); if (x?.ban_until) setBanUntil(x.ban_until); }).catch(() => {});
         else setBanUntil(w.ban_until);
       }
       // 집중요괴 레벨업으로 가챠권을 얻었으면 알림

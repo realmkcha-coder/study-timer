@@ -374,12 +374,17 @@ async function macroDetected() {
   pendingBreaks = 0; localStorage.setItem("pendingBreaks", 0);
   clearTimeout(breakSendTimer);
   banUntil = now() + 3600e3; localStorage.setItem("banUntil", banUntil);
+  localStorage.setItem("banReported", "0");      // 서버에 알렸는지 (알린 뒤 서버가 풀면 앱도 풂)
   render();
   openModal(`<div class="dlg"><h2>🚫 매크로가 감지됐어요</h2>
     <p>기계처럼 똑같은 간격으로 집중깨기가 계속 눌렸어요. <b>1시간 동안 집중깨기를 쓸 수 없어요.</b></p>
     <p class="sub small">방금 매크로로 쌓인 횟수는 기록되지 않았어요. 직접 누른 거라면 조금 불규칙하게 눌러 주세요 🙏</p>
     <button class="btn gray" data-close>확인</button></div>`);
-  try { const w = await api.macroBan(); if (w && w.ban_until) setBanUntil(w.ban_until); } catch { /* 다음 상태 갱신 때 */ }
+  try {
+    const w = await api.macroBan();
+    localStorage.setItem("banReported", "1");
+    if (w && w.ban_until) setBanUntil(w.ban_until);
+  } catch { /* 다음 상태 갱신 때 다시 알림 */ }
 }
 function cntText() {
   const ban = banLeft();
