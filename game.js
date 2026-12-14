@@ -92,7 +92,7 @@ async function openTitles() {
                  "인싸": have.has("인싸") ? "추천 10명 달성!" : `친구 추천 10명 이상 (지금 ${w.referral_cnt ?? 0}명)` };
   body.innerHTML = `<h2>🏷️ 칭호 달기</h2>
     <p class="sub small">고른 칭호는 닉네임 옆에 모두에게 보여요. 지금: ${w.title ? titleTag(w.title) : "없음"}</p>
-    ${Object.keys(TITLES).map(t => `<div class="exrow"><div>${titleTag(t)}<div class="sub small">${TITLES[t].how}<br>${note[t]}</div></div>
+    ${Object.keys(TITLES).filter(t => !TITLES[t].forced || have.has(t)).map(t => `<div class="exrow"><div>${titleTag(t)}<div class="sub small">${TITLES[t].how}<br>${note[t] ?? ""}</div></div>
       ${w.title === t ? `<span class="tag">사용 중</span>` : `<button class="btn teal sm" data-t="${t}" ${have.has(t) ? "" : "disabled"}>${have.has(t) ? "달기" : "🔒"}</button>`}</div>`).join("")}
     <button class="btn gray wide" data-t="" ${w.title ? "" : "disabled"}>칭호 떼기</button>`;
   body.querySelectorAll("[data-t]").forEach(b => b.onclick = async () => {

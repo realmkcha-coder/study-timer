@@ -418,7 +418,8 @@ let liveUpdaters = [];    // 모달 안의 실시간 갱신 함수들
 const TITLES = {
   "뉴비": { cls: "newbie", icon: "🌱", how: "가입하고 14일 동안 달 수 있어요" },
   "인싸": { cls: "insa", icon: "✨", how: "친구 추천 10명 이상이면 달 수 있어요" },
-  "최초의 매크로 유저": { cls: "macro", icon: "🤖", how: "집중깨기 매크로를 써서 붙은 칭호예요 (뗄 수 없어요)" },
+  "최초의 매크로 유저": { cls: "macro", icon: "🤖", forced: true, how: "집중깨기 매크로를 써서 붙은 칭호예요 (뗄 수 없어요)" },
+  "매크로 유저": { cls: "macro", icon: "🤖", forced: true, how: "집중깨기 매크로를 써서 붙은 칭호예요 (뗄 수 없어요)" },
 };
 // 앱에 아직 없는 칭호(서버에서 새로 붙인 것)도 기본 모양으로 보이게
 const titleTag = t => !t ? "" : TITLES[t] ? `<span class="ttl-tag ${TITLES[t].cls}">${TITLES[t].icon}${esc(t)}</span>`
@@ -604,7 +605,13 @@ async function flushBreaks() {
       return true;
     } catch (err) {
       // 서버가 매크로 금지 중이라고 거부 → 쌓인 횟수는 버림 (계속 다시 보내지 않게)
-      if (/매크로/.test(errText(err))) { pendingBreaks = 0; localStorage.setItem("pendingBreaks", 0); return true; }
+      if (/매크로/.test(errText(err))) {
+        const lost = pendingBreaks;
+        pendingBreaks = 0; localStorage.setItem("pendingBreaks", 0);
+        if (me) { me.today_cnt = Math.max(0, me.today_cnt - lost); me.total_cnt = Math.max(0, +me.total_cnt - lost); }
+        toast(errText(err), 4000);
+        return true;
+      }
       return false; /* 다음에 다시 시도 */
     }
     finally { flushing = null; }
