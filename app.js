@@ -351,7 +351,7 @@ function setBanUntil(iso) {
 }
 function banLeft() { return Math.max(0, banUntil - now()); }
 const mmss = ms => `${Math.floor(ms / 60e3)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-const MACRO_N = 20;                 // 연속 간격 몇 개를 볼지
+const MACRO_N = 30;                 // 연속 간격 몇 개를 볼지
 let pressTimes = [];
 function looksLikeMacro(e) {
   if (e && e.isTrusted === false) return true;           // 스크립트로 만든 가짜 클릭
@@ -364,7 +364,8 @@ function looksLikeMacro(e) {
   const mean = gaps.reduce((s, x) => s + x, 0) / gaps.length;
   const sd = Math.sqrt(gaps.reduce((s, x) => s + (x - mean) ** 2, 0) / gaps.length);
   // 사람은 아무리 일정하게 눌러도 간격이 10ms 넘게 흔들림. 1초에 22번 넘게 20번 연속도 사람 손으로는 불가능
-  return sd <= Math.max(6, mean * 0.025) || mean < 35;
+  // 손가락 여러 개로 빠르게 눌러도 걸리지 않게 느슨하게 (2026-12-14): 거의 완벽히 같은 간격 30번, 또는 1초에 50번 넘게
+  return sd <= Math.max(4, mean * 0.02) || mean < 20;
 }
 async function macroDetected() {
   pressTimes = [];

@@ -1212,8 +1212,8 @@ function demoOpenGame(what) {
     localStorage.setItem("guideHidden", "1"); closeModal(true);
     // 사람처럼 불규칙한 간격은 통과, 그다음 기계처럼 일정한 간격 → 감지
     let t = 0;
-    for (let i = 0; i < 25; i++) { t += 90 + Math.random() * 60; setTimeout(() => pressBreak({ isTrusted: true }), t); }
-    for (let i = 0; i < 22; i++) setTimeout(() => pressBreak({ isTrusted: true }), t + 500 + i * 100);
+    for (let i = 0; i < 25; i++) { t += 40 + Math.random() * 50; setTimeout(() => pressBreak({ isTrusted: true }), t); }
+    for (let i = 0; i < 32; i++) setTimeout(() => pressBreak({ isTrusted: true }), t + 500 + i * 80);
   }, 0);
   if (what === "combo") setTimeout(() => api.useCombo().then(w => {
     localStorage.setItem("guideHidden", "1"); closeModal(true);
