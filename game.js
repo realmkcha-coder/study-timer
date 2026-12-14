@@ -155,6 +155,11 @@ async function refreshStatus() {
     if (w) {
       st.rice = w.rice; st.hetban = w.hetban; st.gacha = w.gacha; st.combo = w.combo || 0;
       if ("combo_until" in w) setComboUntil(w.combo_until);
+      if ("ban_until" in w) {
+        // 금지를 서버에 못 알렸으면 다시 알림 (서버 기록이 없다고 풀리지 않게)
+        if (!w.ban_until && banLeft() > 0) api.macroBan().then(x => x?.ban_until && setBanUntil(x.ban_until)).catch(() => {});
+        else setBanUntil(w.ban_until);
+      }
       // 집중요괴 레벨업으로 가챠권을 얻었으면 알림
       if (!gifts.length && gameStatus?.gacha != null && w.gacha > gameStatus.gacha && !document.querySelector(".gres, #dxGacha"))
         toast(`🎟️ 집중요괴 레벨업 보너스! 가챠권 +${w.gacha - gameStatus.gacha}장`, 4000);
@@ -1202,6 +1207,13 @@ function demoOpenGame(what) {
   if (what === "fdex") openFriendDex("f1", "민지");
   if (what === "gacha") openGacha().then(() => setTimeout(() => document.querySelector('[data-n="10"]').click(), 200));
   if (what === "monster5") loadDex().then(ms => openMonster(ms[1]));
+  if (what === "macro") setTimeout(() => {
+    localStorage.setItem("guideHidden", "1"); closeModal(true);
+    // 사람처럼 불규칙한 간격은 통과, 그다음 기계처럼 일정한 간격 → 감지
+    let t = 0;
+    for (let i = 0; i < 25; i++) { t += 90 + Math.random() * 60; setTimeout(() => pressBreak({ isTrusted: true }), t); }
+    for (let i = 0; i < 22; i++) setTimeout(() => pressBreak({ isTrusted: true }), t + 500 + i * 100);
+  }, 0);
   if (what === "combo") setTimeout(() => api.useCombo().then(w => {
     localStorage.setItem("guideHidden", "1"); closeModal(true);
     setComboUntil(w.combo_until); if (gameStatus) gameStatus.combo = w.combo;

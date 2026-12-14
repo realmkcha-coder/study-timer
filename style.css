@@ -301,3 +301,6 @@ textarea.field { resize: vertical; }
   box-shadow: 0 4px 16px rgba(0,0,0,.4); max-width: 90vw; text-align: center; }
 
 .gift-amt { font-size: 1.3em; text-align: center; color: #ffca28; margin: 14px 0; }
+
+.ban-on { color: #ef5350; font-weight: 700; }
+#breakBtn.banned { filter: grayscale(1); opacity: .45; }

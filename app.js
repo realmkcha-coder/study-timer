@@ -150,6 +150,7 @@ function realApi() {
     addBreak: n => rpc("add_break", { p_n: n }),
     useCombo: () => rpc("use_combo"),
     claimGifts: () => rpc("claim_gifts"),
+    macroBan: () => rpc("macro_ban"),
     addFriend: code => rpc("add_friend", { p_code: code }),
     removeFriend: id => rpc("remove_friend", { p_friend: id }),
     setNickname: n => rpc("set_nickname", { p_nickname: n }),
@@ -276,6 +277,7 @@ function demoGame() {
       return [{ id: 31, name: "번개칩", type: 11, star: 4 }, { id: 32, name: "와인킹", type: 12, star: 2 },
         { id: 33, name: "빡준", type: 16, star: 1 }, { id: 34, name: "유령전전", type: 7, star: 1 }];
     },
+    async macroBan() { return { ...wal, ban_until: new Date(Date.now() + 3600e3).toISOString() }; },
     async useCombo() { if (!wal.combo) throw new Error("콤보권이 없어요"); wal.combo--; wal.combo_until = new Date(Math.max(Date.now(), Date.parse(wal.combo_until || 0) || 0) + 3600e3).toISOString(); return { ...wal }; },
     async gachaPull(n) {
       if (wal.gacha < n) throw new Error("가챠권이 부족해요");
@@ -341,10 +343,48 @@ function setComboUntil(iso) {
   localStorage.setItem("comboUntil", comboUntil);
 }
 function comboLeft() { return Math.max(0, comboUntil - now()); }
+// 🚫 매크로 방지: 최근 20번 누른 간격이 기계처럼 똑같으면 1시간 동안 집중깨기 금지 (서버에도 기록)
+let banUntil = +localStorage.getItem("banUntil") || 0;
+function setBanUntil(iso) {
+  banUntil = iso ? Date.parse(iso) : 0;
+  localStorage.setItem("banUntil", banUntil);
+}
+function banLeft() { return Math.max(0, banUntil - now()); }
+const mmss = ms => `${Math.floor(ms / 60e3)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+const MACRO_N = 20;                 // 연속 간격 몇 개를 볼지
+let pressTimes = [];
+function looksLikeMacro(e) {
+  if (e && e.isTrusted === false) return true;           // 스크립트로 만든 가짜 클릭
+  const t = performance.now();
+  if (pressTimes.length && t - pressTimes[pressTimes.length - 1] > 3000) pressTimes = [];  // 3초 쉬면 새로 셈
+  pressTimes.push(t);
+  if (pressTimes.length > MACRO_N + 1) pressTimes.shift();
+  if (pressTimes.length < MACRO_N + 1) return false;
+  const gaps = pressTimes.slice(1).map((x, i) => x - pressTimes[i]);
+  const mean = gaps.reduce((s, x) => s + x, 0) / gaps.length;
+  const sd = Math.sqrt(gaps.reduce((s, x) => s + (x - mean) ** 2, 0) / gaps.length);
+  // 사람은 아무리 일정하게 눌러도 간격이 10ms 넘게 흔들림. 1초에 22번 넘게 20번 연속도 사람 손으로는 불가능
+  return sd <= Math.max(6, mean * 0.025) || mean < 35;
+}
+async function macroDetected() {
+  pressTimes = [];
+  // 아직 서버에 안 보낸 횟수는 버림 (매크로로 쌓인 것)
+  me.today_cnt = Math.max(0, me.today_cnt - pendingBreaks); me.total_cnt = Math.max(0, +me.total_cnt - pendingBreaks);
+  pendingBreaks = 0; localStorage.setItem("pendingBreaks", 0);
+  clearTimeout(breakSendTimer);
+  banUntil = now() + 3600e3; localStorage.setItem("banUntil", banUntil);
+  render();
+  openModal(`<div class="dlg"><h2>🚫 매크로가 감지됐어요</h2>
+    <p>기계처럼 똑같은 간격으로 집중깨기가 계속 눌렸어요. <b>1시간 동안 집중깨기를 쓸 수 없어요.</b></p>
+    <p class="sub small">방금 매크로로 쌓인 횟수는 기록되지 않았어요. 직접 누른 거라면 조금 불규칙하게 눌러 주세요 🙏</p>
+    <button class="btn gray" data-close>확인</button></div>`);
+  try { const w = await api.macroBan(); if (w && w.ban_until) setBanUntil(w.ban_until); } catch { /* 다음 상태 갱신 때 */ }
+}
 function cntText() {
+  const ban = banLeft();
+  if (ban) return `오늘 집중깨기 ${me.today_cnt}회 · <span class="ban-on">🚫 매크로 감지 · ${mmss(ban)} 후 다시</span>`;
   const left = comboLeft();
-  const mm = Math.floor(left / 60e3), ss = Math.floor(left / 1000) % 60;
-  return `오늘 집중깨기 ${me.today_cnt}회` + (left ? ` · <span class="combo-on">🔥 콤보 ×${COMBO_MULT} ${mm}:${String(ss).padStart(2, "0")}</span>` : "");
+  return `오늘 집중깨기 ${me.today_cnt}회` + (left ? ` · <span class="combo-on">🔥 콤보 ×${COMBO_MULT} ${mmss(left)}</span>` : "");
 }
 let comboBoxKey = "";
 function renderComboBox() {
@@ -559,7 +599,11 @@ async function flushBreaks() {
         localStorage.setItem("pendingBreaks", pendingBreaks);
       }
       return true;
-    } catch { return false; /* 다음에 다시 시도 */ }
+    } catch (err) {
+      // 서버가 매크로 금지 중이라고 거부 → 쌓인 횟수는 버림 (계속 다시 보내지 않게)
+      if (/매크로/.test(errText(err))) { pendingBreaks = 0; localStorage.setItem("pendingBreaks", 0); return true; }
+      return false; /* 다음에 다시 시도 */
+    }
     finally { flushing = null; }
   })();
   return flushing;
@@ -595,7 +639,8 @@ function render(first = false) {
   sb.className = "btn " + (running ? "blue" : "green");
   $("cntLbl").innerHTML = cntText();
   renderComboBox();
-  $("breakBtn").classList.toggle("combo-glow", comboLeft() > 0);
+  $("breakBtn").classList.toggle("combo-glow", comboLeft() > 0 && !banLeft());
+  $("breakBtn").classList.toggle("banned", banLeft() > 0);
 
   // 공부몬
   const lv = dragonLevel(sec);
@@ -691,8 +736,11 @@ $("startBtn").addEventListener("click", async () => {
 
 // 연타가 씹히지 않도록: 손가락이 닿는 순간(pointerdown) 바로 처리, 서버 전송은 모아서 한 번에
 let breakSendTimer = null;
-function pressBreak() {
+function pressBreak(e) {
   if (!me) return;
+  const ban = banLeft();
+  if (ban) { toast(`🚫 매크로 감지로 집중깨기 금지 중이에요 (${mmss(ban)} 남음)`); return; }
+  if (looksLikeMacro(e)) { macroDetected(); return; }
   const n = comboLeft() > 0 ? COMBO_MULT : 1;
   me.today_cnt += n; me.total_cnt = +me.total_cnt + n;
   demonPet.burst(n > 1 ? "#ff7043" : PURPLE, n > 1 ? 20 : 12, "+" + n);
@@ -712,12 +760,12 @@ async function sendBreaks() {
 $("breakBtn").addEventListener("pointerdown", e => {
   if (e.button > 0) return;
   e.preventDefault();
-  pressBreak();
+  pressBreak(e);
 });
 // iOS Safari: 연타를 '두 번 탭 확대'로 인식하지 않게 터치 기본 동작을 막음 (pointerdown 은 그대로 옴)
 for (const ev of ["touchstart", "touchend", "dblclick"])
   $("breakBtn").addEventListener(ev, e => e.preventDefault(), { passive: false });
-$("breakBtn").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pressBreak(); } });
+$("breakBtn").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) pressBreak(e); } });
 
 $("endBtn").addEventListener("click", async () => {
   if (!me) return;
