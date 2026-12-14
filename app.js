@@ -420,7 +420,9 @@ const TITLES = {
   "인싸": { cls: "insa", icon: "✨", how: "친구 추천 10명 이상이면 달 수 있어요" },
   "최초의 매크로 유저": { cls: "macro", icon: "🤖", how: "집중깨기 매크로를 써서 붙은 칭호예요 (뗄 수 없어요)" },
 };
-const titleTag = t => t && TITLES[t] ? `<span class="ttl-tag ${TITLES[t].cls}">${TITLES[t].icon}${esc(t)}</span>` : "";
+// 앱에 아직 없는 칭호(서버에서 새로 붙인 것)도 기본 모양으로 보이게
+const titleTag = t => !t ? "" : TITLES[t] ? `<span class="ttl-tag ${TITLES[t].cls}">${TITLES[t].icon}${esc(t)}</span>`
+  : `<span class="ttl-tag other">🏷️${esc(t)}</span>`;
 const presenceTag = u => !u ? "" : (u.is_me || u.online) ? `<span class="pres on">온라인</span>`
   : u.last_seen ? `<span class="pres">${ago(u.last_seen)} 접속</span>` : "";
 const runStartMs = u => (u && u.running_since ? Date.parse(u.running_since) : null);

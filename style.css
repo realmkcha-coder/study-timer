@@ -306,3 +306,5 @@ textarea.field { resize: vertical; }
 #breakBtn.banned { filter: grayscale(1); opacity: .45; }
 
 .ttl-tag.macro { background: #3a1d1d; color: #ff8a80; border: 1px solid #8e2f2f; }
+
+.ttl-tag.other { background: #2c3040; color: #cfd8dc; border: 1px solid #455a64; }
