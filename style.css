@@ -304,3 +304,5 @@ textarea.field { resize: vertical; }
 
 .ban-on { color: #ef5350; font-weight: 700; }
 #breakBtn.banned { filter: grayscale(1); opacity: .45; }
+
+.ttl-tag.macro { background: #3a1d1d; color: #ff8a80; border: 1px solid #8e2f2f; }

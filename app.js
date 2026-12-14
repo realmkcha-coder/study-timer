@@ -418,6 +418,7 @@ let liveUpdaters = [];    // 모달 안의 실시간 갱신 함수들
 const TITLES = {
   "뉴비": { cls: "newbie", icon: "🌱", how: "가입하고 14일 동안 달 수 있어요" },
   "인싸": { cls: "insa", icon: "✨", how: "친구 추천 10명 이상이면 달 수 있어요" },
+  "최초의 매크로 유저": { cls: "macro", icon: "🤖", how: "집중깨기 매크로를 써서 붙은 칭호예요 (뗄 수 없어요)" },
 };
 const titleTag = t => t && TITLES[t] ? `<span class="ttl-tag ${TITLES[t].cls}">${TITLES[t].icon}${esc(t)}</span>` : "";
 const presenceTag = u => !u ? "" : (u.is_me || u.online) ? `<span class="pres on">온라인</span>`
